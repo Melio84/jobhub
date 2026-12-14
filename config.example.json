@@ -1,0 +1,45 @@
+# ============================================================
+# JobHub — configuration des critères de recherche
+# ------------------------------------------------------------
+# Ce fichier est ignoré par git (.gitignore) car il peut contenir
+# les identifiants API. Copiez config.example.json puis renseignez.
+#
+# Les réglages modifiables depuis le dashboard sont ré-enregistrés
+# ici automatiquement (section "filtres"), donc ne les éditez pas
+# à la main si vous utilisez l'interface.
+# ============================================================
+{
+  "api": {
+    "client_id": "",
+    "client_secret": ""
+  },
+  "centre": {
+    "latitude": 44.0575,
+    "longitude": 5.1289,
+    "commune": "84072",
+    "commune_nom": "Mazan",
+    "code_postal": "84380",
+    "rayon_km": 20
+  },
+  "mots_cles": [
+    "Directeur",
+    "Gérant",
+    "Président",
+    "Auditeur",
+    "Intégrateur"
+  ],
+  "teletravail": true,
+  "salaire": {
+    "min_mensuel_brut": 3000,
+    "min_annuel_brut": 36000
+  },
+  "synchronisation": {
+    "intervalle_minutes": 15,
+    "max_resultats": 150,
+    "delai_entre_appels_secondes": 0.4
+  },
+  "interface": {
+    "notifications": true,
+    "son": true
+  }
+}

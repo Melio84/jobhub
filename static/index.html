@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JobHub — Offres d'emploi</title>
+  <link rel="stylesheet" href="/statique/style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💼</text></svg>">
+</head>
+<body>
+
+  <!-- ============================ EN-TÊTE ============================ -->
+  <header>
+    <div class="logo">
+      <span class="logo-curseur">▓</span> JobHub
+      <span class="logo-sous-titre">// agrégateur d'offres — secteur de Mazan (84)</span>
+    </div>
+    <div class="entete-droite">
+      <div id="bandeau-demo" class="bandeau-demo cache" title="Aucun identifiant France Travail configuré : offres fictives de test.">
+        ⚠ MODE DÉMO — renseignez FT_CLIENT_ID / FT_CLIENT_SECRET dans .env
+      </div>
+      <div class="bloc-sync">
+        <div class="sync-ligne">Dernière synchro : <span id="derniere-synchro">—</span></div>
+        <div class="sync-ligne">Prochaine dans <span id="compte-a-rebours" class="compte-a-rebours">--:--</span></div>
+      </div>
+      <button id="bouton-sync" class="bouton" title="Lancer une synchronisation maintenant">⟳ Synchroniser</button>
+      <label class="bascule" title="Activer / désactiver les notifications navigateur">
+        <input type="checkbox" id="interrupteur-notifications">
+        <span class="curseur"></span>
+        <span id="libelle-notifications">🔔 Notifications</span>
+      </label>
+    </div>
+  </header>
+
+  <!-- Bannière d'erreur API (quota, authentification...) -->
+  <div id="banniere-erreur" class="banniere-erreur cache"></div>
+
+  <!-- ============================ ONGLETS ============================ -->
+  <nav class="onglets">
+    <button class="onglet actif" id="onglet-offres" data-vue="offres">📋 Offres</button>
+    <button class="onglet" id="onglet-suivi" data-vue="suivi">🗂 Suivi des candidatures <span id="compteur-total-suivi" class="compteur"></span></button>
+  </nav>
+
+  <main>
+    <!-- ======================= VUE « OFFRES » ======================= -->
+    <section id="vue-offres" class="vue">
+      <div class="filtres" id="filtres-principaux">
+        <div class="filtre-groupe">
+          <span class="filtre-titre">Postes (au moins un mot-clé) :</span>
+          <span id="cases-mots-cles" class="cases-mots-cles"><!-- cases à cocher générées par app.js --></span>
+        </div>
+        <div class="filtre-groupe">
+          <label class="filtre-champ">Rayon
+            <select id="filtre-rayon">
+              <option value="5">5 km</option>
+              <option value="10">10 km</option>
+              <option value="20" selected>20 km</option>
+              <option value="30">30 km</option>
+              <option value="50">50 km</option>
+            </select>
+          </label>
+          <label class="filtre-champ case-a-cocher">
+            <input type="checkbox" id="filtre-teletravail"> Inclure le télétravail / visio
+          </label>
+          <label class="filtre-champ">Catégorie
+            <select id="filtre-categorie">
+              <option value="toutes" selected>Toutes</option>
+              <option value="ok">💰 Salaire OK</option>
+              <option value="a_verifier">🟠 À vérifier</option>
+            </select>
+          </label>
+          <input type="search" id="filtre-recherche" class="filtre-recherche"
+                 placeholder="🔍 Recherche libre (titre, entreprise, ville…)">
+        </div>
+      </div>
+      <div id="resume-offres" class="resume"></div>
+      <div id="liste-offres" class="liste"><!-- offres --></div>
+    </section>
+
+    <!-- =================== VUE « SUIVI CANDIDATURES » =================== -->
+    <section id="vue-suivi" class="vue cache">
+      <div class="filtres">
+        <div class="filtre-groupe">
+          <span class="filtre-titre">Statut :</span>
+          <span id="filtres-statuts" class="filtres-statuts"><!-- pastilles générées par app.js --></span>
+        </div>
+        <div class="filtre-groupe">
+          <label class="filtre-champ case-a-cocher">
+            <input type="checkbox" id="filtre-masquer-refusees"> Masquer les refusées
+          </label>
+          <button id="bouton-export" class="bouton" title="Exporter la sélection en CSV (Excel)">⬇ Export CSV / Excel</button>
+        </div>
+      </div>
+      <div id="liste-suivi" class="liste"><!-- offres avec statuts --></div>
+    </section>
+  </main>
+
+  <!-- ======================= PANNEAU LATÉRAL ======================= -->
+  <aside id="panneau-lateral" class="panneau cache">
+    <div class="panneau-entete">
+      <span class="panneau-titre">Fiche offre</span>
+      <button id="fermer-panneau" class="bouton-fermer" title="Fermer">✕</button>
+    </div>
+    <div id="panneau-contenu" class="panneau-contenu"><!-- rempli par app.js --></div>
+  </aside>
+
+  <!-- Notification toast (copie, actions) -->
+  <div id="toast" class="toast cache"></div>
+
+  <script src="/statique/app.js"></script>
+</body>
+</html>

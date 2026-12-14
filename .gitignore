@@ -1,0 +1,19 @@
+# --- Secrets : JAMAIS committer ---
+.env
+config.json
+
+# --- DONNÉES PERSONNELLES SENSIBLES : ne jamais committer ---
+*.pdf
+*.pdf
+*CV_*.pdf
+*cv_*.pdf
+
+# --- Base de données locale et traces d'exécution ---
+jobhub.db
+jobhub.db-journal
+jobhub.pid
+serveur.log
+__pycache__/
+*.pyc
+.venv/
+venv/
