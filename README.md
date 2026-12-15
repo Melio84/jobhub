@@ -52,14 +52,15 @@ Fichiers **ignorés par git** (données sensibles ou locales) :
 |---|---|---|
 | `.env` | `FT_CLIENT_ID`, `FT_CLIENT_SECRET` | secrets API |
 | `config.json` | critères + éventuels identifiants | peut contenir des secrets |
-| `jobhub.db`, `jobhub.pid`, `serveur.log` | données locales d'exécution | inutiles dans le dépôt |
-| `CV_Eric_Vernet.pdf`, `*.pdf` | **données personnelles** | NE JAMAIS committer |
+| `*.db`, `*.pid`, `*.log` | données locales d'exécution | inutiles dans le dépôt |
+| `*.pdf` | **données personnelles** | NE JAMAIS committer |
+| `offre_*.html`, `Prompt_Adaptation_CV.md` | données locales ou privées | NE JAMAIS committer |
 
-À committer sans crainte : le code, `config.example.json`, `.env.example`,
-`.gitignore`, `README.md`, les guides.
+À committer sans crainte : le code, `config.example.json`, `.env.example`
+(sans véritables identifiants), `.gitignore`, `README.md`, les guides.
 
 Avant tout `git add`, vérifier : `git status` ne doit jamais lister `.env`,
-`config.json` ni le CV.
+`config.json`, les PDF ni les fichiers locaux de collecte.
 
 ## 4. Configuration des critères
 
