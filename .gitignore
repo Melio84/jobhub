@@ -1,19 +1,22 @@
 # --- Secrets : JAMAIS committer ---
 .env
+.env.*
+!.env.example
 config.json
 
 # --- DONNÉES PERSONNELLES SENSIBLES : ne jamais committer ---
-CV_Eric_Vernet.pdf
 *.pdf
-*CV_*.pdf
-*cv_*.pdf
 
 # --- Base de données locale et traces d'exécution ---
-jobhub.db
-jobhub.db-journal
-jobhub.pid
-serveur.log
+*.db
+*.db-*
+*.pid
+*.log
 __pycache__/
 *.pyc
 .venv/
 venv/
+
+# --- Données locales de collecte et documents privés ---
+offre_*.html
+Prompt_Adaptation_CV.md
