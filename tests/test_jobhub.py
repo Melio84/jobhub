@@ -42,7 +42,7 @@ from app.filtres import (
 )
 from app.main import _est_nouvelle, _rayon_depuis_config, _securiser_cellule_csv
 
-CENTRE_TEST = {"latitude": 44.0575, "longitude": 5.1289}
+CENTRE_TEST = {"latitude": 0.0, "longitude": 0.0}
 SEUIL_MOIS = 3000.0
 SEUIL_AN = 36000.0
 
@@ -55,10 +55,10 @@ def _offre(**surcharge):
         "titre": "Directeur commercial",
         "description": "Poste à pourvoir.",
         "entreprise": "Acme",
-        "ville": "Mazan",
-        "code_postal": "84380",
-        "latitude": 44.0575,
-        "longitude": 5.1289,
+        "ville": "Ville test",
+        "code_postal": "00000",
+        "latitude": 0.0,
+        "longitude": 0.0,
         "date_creation": "2026-12-01T10:00:00+01:00",
         "salaire_libelle": "42 K à 48 K € /an",
         "salaire_affiche": 1,
@@ -197,16 +197,16 @@ class TestTeletravail(unittest.TestCase):
 # ------------------------------------------------------ géo et utilitaires
 class TestGeographie(unittest.TestCase):
     def test_distance_connue(self):
-        # Mazan -> Carpentras : ~7-8 km à vol d'oiseau.
-        d = distance_haversine(44.0575, 5.1289, 44.0556, 5.0472)
+        # Ville test -> Ville test : ~7-8 km à vol d'oiseau.
+        d = distance_haversine(0.0, 0.0, 0.0, 0.07)
         self.assertIsNotNone(d)
         self.assertTrue(5 < d < 10, f"distance inattendue : {d}")
 
     def test_distance_nulle(self):
-        self.assertEqual(distance_haversine(44.0, 5.0, 44.0, 5.0), 0)
+        self.assertEqual(distance_haversine(0.0, 0.0, 0.0, 0.0), 0)
 
     def test_coordonnees_manquantes(self):
-        self.assertIsNone(distance_haversine(44.0, 5.0, None, None))
+        self.assertIsNone(distance_haversine(0.0, 0.0, None, None))
 
 
 class TestNormalisation(unittest.TestCase):
@@ -220,12 +220,12 @@ class TestNormalisation(unittest.TestCase):
 
 class TestConfig(unittest.TestCase):
     def test_fusion_imbriquee(self):
-        base = {"centre": {"latitude": 44.0, "longitude": 5.0}, "teletravail": True}
-        fusion = module_config.fusionner(base, {"centre": {"longitude": 5.1}, "x": 1})
-        self.assertEqual(fusion["centre"], {"latitude": 44.0, "longitude": 5.1})
+        base = {"centre": {"latitude": 0.0, "longitude": 1.0}, "teletravail": True}
+        fusion = module_config.fusionner(base, {"centre": {"longitude": 0.0}, "x": 1})
+        self.assertEqual(fusion["centre"], {"latitude": 0.0, "longitude": 0.0})
         self.assertTrue(fusion["teletravail"])
         # La base n'est jamais mutée.
-        self.assertEqual(base["centre"]["longitude"], 5.0)
+        self.assertEqual(base["centre"]["longitude"], 1.0)
 
 
 # ------------------------------------------------------------- base SQLite
@@ -381,6 +381,22 @@ class TestConnecteurDemo(unittest.TestCase):
             self.assertIn(offre["categorie"], ("ok", "a_verifier", "exclu"))
             self.assertTrue(offre["id"])
             self.assertTrue(offre["titre"])
+
+    def test_offres_demo_geolocalisees_dans_le_rayon_par_defaut(self):
+        config = module_config.fusionner(
+            module_config.CONFIG_DEFAUT, {"mots_cles": list(module_config.CONFIG_DEFAUT["mots_cles"])}
+        )
+        centre = config["centre"]
+        offres = demo.fetch_offres(config)
+        distances = [
+            distance_haversine(
+                centre["latitude"], centre["longitude"], offre["latitude"], offre["longitude"]
+            )
+            for offre in offres
+            if offre["latitude"] is not None and offre["longitude"] is not None
+        ]
+        self.assertTrue(distances)
+        self.assertTrue(all(distance <= centre["rayon_km"] for distance in distances))
 
     def test_sans_mot_cle_aucune_offre(self):
         config = module_config.fusionner(

@@ -1,24 +1,14 @@
-# ============================================================
-# JobHub — configuration des critères de recherche
-# ------------------------------------------------------------
-# Ce fichier est ignoré par git (.gitignore) car il peut contenir
-# les identifiants API. Copiez config.example.json puis renseignez.
-#
-# Les réglages modifiables depuis le dashboard sont ré-enregistrés
-# ici automatiquement (section "filtres"), donc ne les éditez pas
-# à la main si vous utilisez l'interface.
-# ============================================================
 {
   "api": {
     "client_id": "",
     "client_secret": ""
   },
   "centre": {
-    "latitude": , * à renseigner *
-    "longitude": , * à renseigner *
-    "commune": "", * à renseigner *
-    "commune_nom": "paris", * à renseigner *
-    "code_postal": "75000", * à renseigner *
+    "latitude": 48.8566,
+    "longitude": 2.3522,
+    "commune": "75056",
+    "commune_nom": "Paris",
+    "code_postal": "75001",
     "rayon_km": 20
   },
   "mots_cles": [

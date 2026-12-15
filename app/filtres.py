@@ -292,7 +292,7 @@ def filtrer_offres(lignes: list, criteres: dict, centre: dict) -> list:
         if categorie in ("ok", "a_verifier") and offre.get("categorie") != categorie:
             continue
 
-        # Distance depuis le centre paramétrable (Mazan par défaut).
+        # Distance depuis le centre paramétrable.
         distance = distance_haversine(
             centre.get("latitude"), centre.get("longitude"),
             offre.get("latitude"), offre.get("longitude"),

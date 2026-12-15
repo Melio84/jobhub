@@ -102,7 +102,7 @@ class TestMajConfig(CasAvecFichiersTemporaires):
         self.assertEqual(config["centre"]["rayon_km"], 30.0)
         self.assertEqual(config["salaire"]["min_annuel_brut"], 40000.0)
         # Les autres critères sont conservés (fusion, pas de remplacement total).
-        self.assertEqual(config["centre"]["latitude"], 44.0575)
+        self.assertEqual(config["centre"]["latitude"], 48.8566)
 
     def test_secrets_disques_jamais_effaces_ni_dupliques(self):
         disque = self._config_disque()
@@ -152,8 +152,8 @@ class TestRoutesOffres(unittest.TestCase):
     def _offre(self, **surcharge):
         base = {
             "id": "OFFRE-1", "source": "Test", "titre": "Directrice commercial",
-            "description": "", "entreprise": "Acme", "ville": "Mazan",
-            "code_postal": "84380", "latitude": 44.0575, "longitude": 5.1289,
+            "description": "", "entreprise": "Acme", "ville": "Ville test",
+            "code_postal": "75001", "latitude": 48.8566, "longitude": 2.3522,
             "date_creation": "2026-12-01T10:00:00+01:00",
             "salaire_libelle": "42 K € /an", "salaire_affiche": 1,
             "salaire_min_an": 42000, "type_contrat": "CDI", "temps_travail": "",

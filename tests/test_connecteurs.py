@@ -117,8 +117,8 @@ class TestNormalisation(unittest.TestCase):
             "intitule": "Directeur adjoint",
             "description": "Poste en télétravail 2 jours/semaine.",
             "entreprise": {"nom": "Acme"},
-            "lieuTravail": {"libelle": "Mazan", "codePostal": "84380",
-                            "latitude": "44.05", "longitude": "5.12"},
+            "lieuTravail": {"libelle": "Ville test", "codePostal": "00000",
+                            "latitude": "10.0", "longitude": "20.0"},
             "dateCreation": "2026-12-01",
             "salaire": {"libelle": "42 K à 48 K € /an"},
             "typeContratLibelle": "CDI",
@@ -127,7 +127,7 @@ class TestNormalisation(unittest.TestCase):
         self.assertEqual(offre["id"], "12345")
         self.assertEqual(offre["titre"], "Directeur adjoint")
         self.assertEqual(offre["entreprise"], "Acme")
-        self.assertAlmostEqual(offre["latitude"], 44.05)
+        self.assertAlmostEqual(offre["latitude"], 10.0)
         self.assertEqual(offre["teletravail"], 1)
         self.assertEqual(offre["salaire_min_an"], 42000)
         self.assertIn("12345", offre["url"])

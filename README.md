@@ -1,7 +1,7 @@
 # JobHub — Agrégateur et tri automatique d'offres d'emploi
 
 Application **locale Windows** qui centralise, filtre, classe et suit les offres
-d'emploi autour de **Mazan (84380)**, via un tableau de bord web sombre, en français.
+d'emploi dans une zone configurable, via un tableau de bord web sombre, en français.
 
 - Source : **API officielle France Travail** (Offres d'emploi v2) — voir le guide
   [GUIDE_COMPTE_FRANCE_TRAVAIL.md](GUIDE_COMPTE_FRANCE_TRAVAIL.md) pour obtenir
@@ -70,8 +70,8 @@ tableau de bord — les deux se synchronisent) :
 ```jsonc
 {
   "centre": {
-    "latitude": 44.0575, "longitude": 5.1289,   // centre de recherche (Mazan)
-    "commune": "84072",                          // code INSEE (filtre géo API)
+    "latitude": 48.8566, "longitude": 2.3522,   // centre de recherche (exemple)
+    "commune": "75056",                          // code INSEE (filtre géo API)
     "rayon_km": 20                               // rayon : 10, 20, ou toute autre valeur
   },
   "mots_cles": ["Directeur", "Gérant", "Président", "Auditeur", "Intégrateur"],

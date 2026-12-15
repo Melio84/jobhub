@@ -6,7 +6,7 @@ JobHub — Connecteur « Démonstration »
 S'active automatiquement quand aucun identifiant France Travail n'est
 configuré (client_id / client_secret vides dans .env ou config.json).
 
-Il génère des offres FICTIVES mais réalistes autour de Mazan, dans le même
+Il génère des offres FICTIVES dans des villes de démonstration, dans le même
 format normalisé que l'API officielle, afin que tout le tableau de bord
 (filtres, salaires, suivi, notifications) soit testable immédiatement.
 
@@ -20,44 +20,44 @@ from datetime import datetime, timedelta, timezone
 
 from ..filtres import analyser_salaire, categoriser_salaire, detecter_teletravail
 
-# Villes autour de Mazan (84) avec leurs coordonnées approximatives.
+# Villes fictives et coordonnées synthétiques pour la démonstration.
 VILLES = [
-    ("Mazan", "84380", 44.0575, 5.1289),
-    ("Carpentras", "84200", 44.0556, 5.0472),
-    ("Apt", "84400", 43.8775, 5.3936),
-    ("Cavaillon", "84300", 43.8364, 5.0392),
-    ("Pertuis", "84120", 43.6867, 5.5019),
-    ("Avignon", "84000", 43.9493, 4.8055),
-    ("Beaumont-de-Pertuis", "84120", 43.8139, 5.2919),
+    ("Demo Ville 1", "00001", 48.8566, 2.3522),
+    ("Demo Ville 2", "00002", 48.8666, 2.3622),
+    ("Demo Ville 3", "00003", 48.8466, 2.3422),
+    ("Demo Ville 4", "00004", 48.8766, 2.3322),
+    ("Demo Ville 5", "00005", 48.8366, 2.3722),
+    ("Demo Ville 6", "00006", 48.8666, 2.3822),
+    ("Demo Ville 7", "00007", 48.8466, 2.3222),
 ]
 
 # Modèles d'annonces par mot-clé : (entreprise, ville, salaire, teletravail)
 # salaire = None -> pas de salaire affiché (« À vérifier »).
 _MODELES = {
     "Directeur": [
-        ("Société Ventoux Négoces", "Carpentras", "42 K à 48 K € /an", False),
-        ("Groupe Solaris Sud", "Avignon", None, False),
-        ("Alpes Services & Co", "Mazan", "3 200 € brut/mois", False),
-        ("NordSud Conseil", None, "40 K € /an", True),
+        ("Demo Employer 01", "Demo Ville 1", "42 K à 48 K € /an", False),
+        ("Demo Employer 02", "Demo Ville 2", None, False),
+        ("Demo Employer 03", "Demo Ville 3", "3 200 € brut/mois", False),
+        ("Demo Employer 04", None, "40 K € /an", True),
     ],
     "Gérant": [
-        ("Supermarché Du Ventoux", "Mazan", None, False),
-        ("Boulangerie Artisanale Pernelle", "Cavaillon", "2 400 € brut/mois", False),
-        ("Enseigne Top Affaire", "Pertuis", "38 K € /an", False),
+        ("Demo Employer 05", "Demo Ville 5", None, False),
+        ("Demo Employer 06", "Demo Ville 6", "2 400 € brut/mois", False),
+        ("Demo Employer 07", "Demo Ville 7", "38 K € /an", False),
     ],
     "Président": [
-        ("Fondation Terre de Provence", "Apt", None, False),
-        ("Holding Mistral Partners", None, "55 K à 65 K € /an", True),
+        ("Demo Employer 08", "Demo Ville 1", None, False),
+        ("Demo Employer 09", None, "55 K à 65 K € /an", True),
     ],
     "Auditeur": [
-        ("Cabinet Verneuil & Associés", "Avignon", "36 K à 42 K € /an", False),
-        ("AuditPro Méditerranée", "Carpentras", None, False),
-        ("FinCom Contrôles", None, "37 K € /an", True),
+        ("Demo Employer 10", "Demo Ville 3", "36 K à 42 K € /an", False),
+        ("Demo Employer 11", "Demo Ville 4", None, False),
+        ("Demo Employer 12", None, "37 K € /an", True),
     ],
     "Intégrateur": [
-        ("IA Solutions Provence", None, "45 K à 52 K € /an", True),
-        ("TechVision Sud", "Carpentras", None, False),
-        ("DataFlow France", "Avignon", "4 000 € brut/mois", False),
+        ("Demo Employer 13", None, "45 K à 52 K € /an", True),
+        ("Demo Employer 14", "Demo Ville 7", None, False),
+        ("Demo Employer 15", "Demo Ville 1", "4 000 € brut/mois", False),
     ],
 }
 
@@ -99,7 +99,7 @@ def fetch_offres(config: dict, jetons=None) -> list:
                 nom, cp, lat, lon = next(v for v in VILLES if v[0] == ville)
             elif telework:
                 # Offre en télétravail : lieu national fictif, hors rayon.
-                nom, cp, lat, lon = "Télétravail (France)", "84000", 46.6033, 1.8883
+                nom, cp, lat, lon = "Teletravail", "00000", None, None
             else:
                 nom, cp, lat, lon = rng.choice(VILLES)
 

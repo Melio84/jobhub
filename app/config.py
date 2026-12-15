@@ -30,11 +30,11 @@ CHEMIN_ENV = RACINE_PROJET / ".env"
 CONFIG_DEFAUT = {
     "api": {"client_id": "", "client_secret": ""},
     "centre": {
-        "latitude": 44.0575,
-        "longitude": 5.1289,
-        "commune": "84072",
-        "commune_nom": "Mazan",
-        "code_postal": "84380",
+        "latitude": 48.8566,
+        "longitude": 2.3522,
+        "commune": "75056",
+        "commune_nom": "Paris",
+        "code_postal": "75001",
         "rayon_km": 20,
     },
     "mots_cles": ["Directeur", "Gérant", "Président", "Auditeur", "Intégrateur"],

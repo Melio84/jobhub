@@ -136,7 +136,7 @@ def fetch_offres(config: dict, jetons) -> list:
 
     centre = config["centre"]
     rayon = int(centre.get("rayon_km") or 20)
-    commune = centre.get("commune")  # code INSEE (84072 = Mazan)
+    commune = centre.get("commune")  # Code INSEE de la commune configurée.
     try:
         max_resultats = int(config.get("synchronisation", {}).get("max_resultats", 150))
     except (TypeError, ValueError):
@@ -182,7 +182,7 @@ def fetch_offres(config: dict, jetons) -> list:
             offres.append(offre)
 
     for mot_cle in mots_cles:
-        # --- 1) recherche géolocalisée autour du centre (Mazan par défaut) ---
+        # --- 1) recherche géolocalisée autour du centre configuré ---
         params = {
             "motsCles": mot_cle,
             "commune": commune,
