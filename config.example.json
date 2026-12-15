@@ -14,11 +14,11 @@
     "client_secret": ""
   },
   "centre": {
-    "latitude": 44.0575,
-    "longitude": 5.1289,
-    "commune": "84072",
-    "commune_nom": "Mazan",
-    "code_postal": "84380",
+    "latitude": ,
+    "longitude": ,
+    "commune": "",
+    "commune_nom": "Paris",
+    "code_postal": "75000",
     "rayon_km": 20
   },
   "mots_cles": [
@@ -30,8 +30,8 @@
   ],
   "teletravail": true,
   "salaire": {
-    "min_mensuel_brut": 3000,
-    "min_annuel_brut": 36000
+    "min_mensuel_brut": 2000,
+    "min_annuel_brut": 24000
   },
   "synchronisation": {
     "intervalle_minutes": 15,
