@@ -40,6 +40,22 @@ def maintenant_iso() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
 
 
+def instant_iso(texte):
+    """Parse un horodatage ISO-8601 en datetime comparable (None si illisible).
+
+    La comparaison de dates passées par `instant_iso` est préférée à la
+    comparaison lexicographique de chaînes : deux horodatages portant des
+    décalages UTC différents (passage heure d'été/hiver) ne se trient pas
+    correctement en comparant leur texte brut.
+    """
+    if not texte:
+        return None
+    try:
+        return datetime.fromisoformat(str(texte))
+    except (TypeError, ValueError):
+        return None
+
+
 class BaseDeDonnees:
     def __init__(self, chemin: Path = CHEMIN_DB):
         self._verrou = threading.RLock()
@@ -162,15 +178,32 @@ class BaseDeDonnees:
             ).fetchall()
         compte = {statut: 0 for statut in STATUTS}
         for ligne in lignes:
-            compte[ligne["statut"]] = ligne["n"]
+            # Un statut hors STATUTS (édition manuelle de la base, ancienne
+            # version) est ignoré plutôt que de faire planter /api/etat.
+            if ligne["statut"] in compte:
+                compte[ligne["statut"]] = ligne["n"]
         return compte
 
     def offres_nouvelles_depuis(self, date_iso: str) -> int:
-        """Nombre d'offres détectées après la date de dernière consultation."""
+        """Nombre d'offres détectées après la date de dernière consultation.
+
+        Comparaison d'instants parsés (robuste au changement d'heure d'été/hiver) ;
+        repli sur la comparaison de chaînes si la consultation est illisible.
+        """
         with self._verrou:
-            return self._connexion.execute(
-                "SELECT COUNT(*) FROM offres WHERE premier_vue > ?", (date_iso,)
-            ).fetchone()[0]
+            consultation = instant_iso(date_iso)
+            if consultation is None:
+                return self._connexion.execute(
+                    "SELECT COUNT(*) FROM offres WHERE premier_vue > ?", (date_iso or "",)
+                ).fetchone()[0]
+            lignes = self._connexion.execute(
+                "SELECT premier_vue FROM offres"
+            ).fetchall()
+        return sum(
+            1 for ligne in lignes
+            if (instant_vue := instant_iso(ligne["premier_vue"])) is not None
+            and instant_vue > consultation
+        )
 
     # --------------------------------------------------------------------- état
     def get_etat(self, cle: str, defaut=None):

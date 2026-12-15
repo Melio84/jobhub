@@ -3,6 +3,7 @@
    ============================================================ */
 
 :root {
+  color-scheme: dark;
   --fond: #0d1117;
   --fond-carte: #161b22;
   --fond-survol: #1c2333;
@@ -19,6 +20,47 @@
 }
 
 * { box-sizing: border-box; }
+
+/* ---------- utilitaires d'accessibilité ---------- */
+
+/* Masque visuellement tout en restant focusable/lisible par les lecteurs d'écran
+   (contrairement à display:none qui retire l'élément du clavier). */
+.visuellement-masque {
+  position: absolute;
+  width: 1px; height: 1px;
+  margin: -1px; padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Anneau de focus visible et cohérent pour la navigation au clavier. */
+:focus-visible {
+  outline: 2px solid var(--vert-neon);
+  outline-offset: 2px;
+}
+main:focus { outline: none; }
+
+/* Lien d'échappement : invisible tant qu'il n'est pas focusé (tab). */
+.lien-echappement {
+  position: absolute;
+  top: -48px; left: 8px;
+  z-index: 100;
+  background: var(--fond-carte);
+  border: 1px solid var(--vert);
+  color: var(--vert-neon);
+  padding: 8px 14px;
+  border-radius: 6px;
+  font-size: 13px;
+  text-decoration: none;
+  transition: top .15s;
+}
+.lien-echappement:focus { top: 8px; }
+
+.texte-doux { color: var(--texte-doux); }
+.titre-section-espace { margin-top: 12px; }
 
 html, body {
   margin: 0;
@@ -46,7 +88,7 @@ header {
   z-index: 30;
 }
 
-.logo { font-size: 20px; font-weight: bold; color: var(--vert-neon); white-space: nowrap; }
+.logo { font-size: 20px; font-weight: bold; color: var(--vert-neon); margin: 0; display: flex; align-items: baseline; gap: 0; }
 .logo-curseur { animation: clignote 1.2s steps(2) infinite; }
 @keyframes clignote { 50% { opacity: 0; } }
 .logo-sous-titre { font-size: 11px; color: var(--texte-doux); font-weight: normal; margin-left: 8px; }
@@ -76,7 +118,20 @@ header {
 
 /* ------------------------------ bascule on/off ------------------------------ */
 .bascule { display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; font-size: 12px; }
-.bascule input { display: none; }
+/* Les cases masquées restent dans le flux de tabulation (accessibilité clavier) ;
+   l'anneau de focus est affiché sur le composant visible parent. */
+.bascule input,
+.case input {
+  position: absolute;
+  width: 1px; height: 1px;
+  margin: -1px; padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.bascule:has(input:focus-visible) .curseur { outline: 2px solid var(--vert-neon); outline-offset: 2px; }
 .bascule .curseur {
   width: 38px; height: 20px;
   background: var(--bordure);
@@ -111,15 +166,23 @@ header {
 }
 .bouton:hover { border-color: var(--vert); background: var(--fond-survol); }
 .bouton.principal { border-color: var(--vert); color: var(--vert-neon); }
+.bouton:disabled { opacity: .5; cursor: not-allowed; }
+
+/* Couleur des boutons de statut (remplace les styles inline de app.js). */
+.statut-texte-Nouvelle { color: var(--bleu) !important; }
+.statut-texte-Sauvegardée { color: var(--violet) !important; }
+.statut-texte-Postulée { color: var(--vert-neon) !important; }
+.statut-texte-Entretien { color: #39d0c8 !important; }
+.statut-texte-Refusée { color: var(--rouge) !important; }
 
 /* ------------------------------ onglets ------------------------------ */
 .onglets {
-  display: flex;
-  gap: 4px;
   padding: 10px 18px 0;
   border-bottom: 1px solid var(--bordure);
 }
+.onglets [role="tablist"] { display: flex; gap: 4px; }
 .onglet {
+  touch-action: manipulation;
   background: transparent;
   border: 1px solid transparent;
   border-bottom: none;
@@ -144,7 +207,7 @@ header {
 }
 
 /* ------------------------------ filtres ------------------------------ */
-main { padding: 14px 18px 60px; }
+main { padding: 14px 18px 60px; scroll-margin-top: 80px; /* le saut de lien ne masque rien sous l'en-tête sticky */ }
 
 .filtres {
   display: flex;
@@ -169,9 +232,10 @@ main { padding: 14px 18px 60px; }
   cursor: pointer;
   user-select: none;
   background: var(--fond);
-  transition: all .15s;
+  transition: border-color .15s, color .15s, background .15s;
 }
-.case input { display: none; }
+.case { display: inline-flex; align-items: center; }
+.case:has(input:focus-visible) { outline: 2px solid var(--vert-neon); outline-offset: 2px; }
 .case.active {
   border-color: var(--vert);
   color: var(--vert-neon);
@@ -190,7 +254,8 @@ main { padding: 14px 18px 60px; }
   border-radius: 6px;
 }
 .filtre-recherche { min-width: 260px; }
-.filtre-recherche:focus, .filtre-champ select:focus { outline: 1px solid var(--vert); }
+/* Le focus clavier est géré par la règle globale :focus-visible (anneau
+   vert 2 px cohérent sur toute l'application) — pas d'override ici. */
 .case-a-cocher { cursor: pointer; }
 .case-a-cocher input { accent-color: var(--vert); }
 
@@ -212,6 +277,7 @@ main { padding: 14px 18px 60px; }
   transition: border-color .15s, background .15s;
 }
 .carte:hover { background: var(--fond-survol); border-left-color: var(--bleu); }
+.carte:focus-visible { outline: 2px solid var(--vert-neon); outline-offset: 2px; background: var(--fond-survol); border-left-color: var(--bleu); }
 
 .carte.nouvelle {
   border-left-color: var(--vert-neon);
@@ -223,7 +289,7 @@ main { padding: 14px 18px 60px; }
   50% { box-shadow: 0 0 14px rgba(86, 211, 100, .35); }
 }
 
-.carte-titre { font-size: 15px; font-weight: bold; color: var(--texte); }
+.carte-titre { font-size: 15px; font-weight: bold; color: var(--texte); overflow-wrap: break-word; }
 .carte-meta { font-size: 12px; color: var(--texte-doux); display: flex; gap: 14px; flex-wrap: wrap; margin-top: 3px; }
 .carte-colonne-droite { text-align: right; font-size: 12px; display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
 
@@ -266,12 +332,41 @@ main { padding: 14px 18px 60px; }
 
 .vide { text-align: center; color: var(--texte-doux); padding: 50px 0; font-size: 13px; }
 
+/* ---------------- états de chargement / erreur ---------------- */
+
+/* Squelettes affichés le temps du premier chargement : indiquent que le
+   contenu arrive sans mentir (« chargement… ») ni faire sauter la mise en page. */
+.squelettes { display: flex; flex-direction: column; gap: 8px; }
+.squelette-carte {
+  height: 88px;
+  border: 1px solid var(--bordure);
+  border-radius: 8px;
+  background: linear-gradient(100deg, var(--fond-carte) 40%, var(--fond-survol) 50%, var(--fond-carte) 60%);
+  background-size: 200% 100%;
+  animation: balayage 1.4s linear infinite;
+}
+@keyframes balayage { to { background-position: -200% 0; } }
+
+/* Bloc d'erreur compréhensible avec action de récupération (Réessayer). */
+.etat-erreur {
+  text-align: center;
+  color: #ffb3ad;
+  border: 1px solid var(--rouge);
+  background: #3d1214;
+  border-radius: 8px;
+  padding: 26px 18px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.etat-erreur p { margin: 0 0 12px; overflow-wrap: break-word; }
+
 /* ------------------------------ panneau latéral ------------------------------ */
 .panneau {
   position: fixed;
   top: 0; right: 0;
   width: min(560px, 92vw);
   height: 100vh;
+  height: 100dvh; /* height réelle du viewport sur mobile (barres du navigateur) */
   background: #10151d;
   border-left: 1px solid var(--bordure);
   box-shadow: -12px 0 30px rgba(0,0,0,.55);
@@ -290,10 +385,10 @@ main { padding: 14px 18px 60px; }
   border-bottom: 1px solid var(--bordure);
 }
 .panneau-titre { color: var(--vert-neon); font-weight: bold; letter-spacing: 1px; text-transform: uppercase; font-size: 12px; }
-.bouton-fermer { background: none; border: none; color: var(--texte-doux); font-size: 18px; cursor: pointer; }
+.bouton-fermer { background: none; border: none; color: var(--texte-doux); font-size: 18px; cursor: pointer; padding: 6px 10px; border-radius: 6px; }
 .bouton-fermer:hover { color: var(--rouge); }
 
-.panneau-contenu { overflow-y: auto; padding: 18px; flex: 1; }
+.panneau-contenu { overflow-y: auto; overscroll-behavior: contain; padding: 18px; flex: 1; }
 .panneau-contenu h2 { font-size: 17px; margin: 0 0 4px; color: var(--texte); }
 .panneau-contenu .ligne-meta { font-size: 12px; color: var(--texte-doux); margin: 2px 0; }
 .panneau-contenu .ligne-meta b { color: var(--texte); font-weight: normal; }
@@ -301,6 +396,7 @@ main { padding: 14px 18px 60px; }
 .panneau-section .titre-section { font-size: 11px; text-transform: uppercase; color: var(--vert-neon); letter-spacing: 1px; margin-bottom: 8px; }
 .description-offre {
   white-space: pre-wrap;
+  overflow-wrap: break-word;
   font-size: 13px;
   line-height: 1.55;
   background: var(--fond);
@@ -335,7 +431,7 @@ main { padding: 14px 18px 60px; }
   padding: 10px;
   resize: vertical;
 }
-.zone-notes:focus { outline: 1px solid var(--vert); }
+
 
 /* ------------------------------ toast ------------------------------ */
 .toast {
@@ -343,6 +439,8 @@ main { padding: 14px 18px 60px; }
   bottom: 22px;
   left: 50%;
   transform: translateX(-50%);
+  max-width: min(92vw, 480px);
+  text-align: center;
   background: #12261a;
   border: 1px solid var(--vert);
   color: var(--vert-neon);
@@ -353,7 +451,47 @@ main { padding: 14px 18px 60px; }
   transition: opacity .3s;
 }
 
+/* ------------------------------ tactile ------------------------------ */
+/* Sur écran tactile (souris absente), on agrandit les zones cliquables
+   pour respecter la cible minimale de ~44 px (WCAG 2.5.5 / Apple HIG). */
+@media (pointer: coarse) {
+  .bouton, .pastille-statut { min-height: 42px; padding: 8px 16px; }
+  .bouton-statut { min-height: 40px; padding: 8px 14px; }
+  .case { min-height: 38px; padding: 6px 14px; }
+  .bouton-fermer { min-width: 44px; min-height: 44px; }
+  .onglet { min-height: 44px; }
+  .filtre-champ select, .filtre-recherche { min-height: 40px; }
+}
+
+/* ------------------------------ responsive / mobile ------------------------------ */
 @media (max-width: 760px) {
   .carte { grid-template-columns: 1fr; }
   .carte-colonne-droite { text-align: left; align-items: flex-start; }
+}
+
+@media (max-width: 560px) {
+  html, body { font-size: 13px; }
+  header { padding: 8px 12px; }
+  main { padding: 10px 12px 60px; }
+  .logo { font-size: 17px; flex-wrap: wrap; }
+  .logo-sous-titre { margin-left: 0; flex-basis: 100%; }
+  .entete-droite { width: 100%; gap: 10px; }
+  .bloc-sync { text-align: left; }
+  .filtre-recherche { min-width: 0; width: 100%; }
+  .filtre-groupe { width: 100%; }
+  .onglets { padding: 8px 12px 0; overflow-x: auto; }
+  .onglet { white-space: nowrap; }
+  .panneau { width: 100vw; }
+}
+
+/* ------------------------------ mouvement réduit ------------------------------ */
+/* Respecte la préférence système « réduire les animations » (accessibilité,
+   vestibulaire) : clignotement, pulsations et glissements sont désactivés. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+  .logo-curseur { animation: none; }
 }

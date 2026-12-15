@@ -21,7 +21,9 @@ import requests
 
 # Point d'authentification officiel du « realm partenaire » France Travail.
 URL_JETON = "https://entreprise.francetravail.fr/connexion/oauth2/access_token?realm=%2Fpartenaire"
-PORTÉE = "api_offresdemploiv2"
+# Les DEUX scopes sont obligatoires (realm partenaire) : « api_offresdemploiv2 »
+# seul est refusé par le serveur d'authentification France Travail.
+PORTÉE = "api_offresdemploiv2 o2dsoffre"
 
 
 class ErreurAuthentification(Exception):
@@ -38,15 +40,47 @@ class GestionnaireJetons:
         self._verrou = threading.Lock()
 
     # ------------------------------------------------------------------ public
+    def est_pour(self, client_id: str, client_secret: str) -> bool:
+        """Vrai si ce gestionnaire a été construit avec ces identifiants.
+
+        Évite aux appelants d'accéder aux attributs privés _client_id/_client_secret.
+        """
+        return self._client_id == client_id and self._client_secret == client_secret
+
     def obtenir_jeton(self) -> str:
-        """Retourne un jeton valide, en le renouvelant si nécessaire (auto)."""
+        """Retourne un jeton valide, en le renouvelant si nécessaire (auto).
+
+        Le verrou ne protège QUE l'état local : les appels réseau ont lieu
+        HORS verrou, afin qu'`invalider()` depuis un autre thread ne bloque
+        jamais pendant plusieurs dizaines de secondes.
+        """
         with self._verrou:
             if self._jeton and time.time() < self._expiration - 60:
                 return self._jeton
-            # Tentative 1 : refresh_token si disponible ; sinon client_credentials.
-            if self._jeton_refresh and self._rafraichir():
-                return self._jeton
-            return self._obtenir_nouveau_jeton()
+            jeton_refresh = self._jeton_refresh
+
+        # Tentative 1 : refresh_token si disponible ; sinon client_credentials complet.
+        jeton = None
+        if jeton_refresh:
+            try:
+                jeton = self._poster({
+                    "grant_type": "refresh_token",
+                    "client_id": self._client_id,
+                    "refresh_token": jeton_refresh,
+                })
+            except ErreurAuthentification:
+                jeton = None  # on retombera sur client_credentials
+        if jeton is None:
+            jeton = self._poster({
+                "grant_type": "client_credentials",
+                "client_id": self._client_id,
+                "client_secret": self._client_secret,
+                "scope": PORTÉE,
+            })
+
+        with self._verrou:
+            self._enregistrer(jeton)
+            return self._jeton
 
     def invalider(self) -> None:
         """À appeler après un 401 : force la regénération du jeton."""
@@ -79,33 +113,21 @@ class GestionnaireJetons:
             )
         return reponse.json()
 
-    def _obtenir_nouveau_jeton(self) -> str:
-        jeton = self._poster(
-            {
-                "grant_type": "client_credentials",
-                "client_id": self._client_id,
-                "client_secret": self._client_secret,
-                "scope": PORTÉE,
-            }
-        )
-        self._enregistrer(jeton)
-        return self._jeton
-
-    def _rafraichir(self) -> bool:
-        try:
-            jeton = self._poster(
-                {
-                    "grant_type": "refresh_token",
-                    "client_id": self._client_id,
-                    "refresh_token": self._jeton_refresh,
-                }
-            )
-        except ErreurAuthentification:
-            return False  # on retombera sur client_credentials
-        self._enregistrer(jeton)
-        return True
-
     def _enregistrer(self, jeton: dict) -> None:
+        """Mémorise un jeton reçu (verrou DÉJÀ détenu par l'appelant).
+
+        Une réponse HTTP 200 sans « access_token » (changement de format de
+        l'API) lève une ErreurAuthentification explicite plutôt qu'un KeyError nu.
+        """
+        if not isinstance(jeton, dict) or not jeton.get("access_token"):
+            raise ErreurAuthentification(
+                "Réponse d'authentification France Travail invalide : "
+                "champ « access_token » manquant."
+            )
+        try:
+            expires_in = float(jeton.get("expires_in", 840))
+        except (TypeError, ValueError):
+            expires_in = 840.0
         self._jeton = jeton["access_token"]
         self._jeton_refresh = jeton.get("refresh_token")
-        self._expiration = time.time() + float(jeton.get("expires_in", 840))
+        self._expiration = time.time() + expires_in

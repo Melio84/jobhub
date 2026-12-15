@@ -17,7 +17,6 @@ identifiants France Travail ne sont jamais exposés par l'API (masqués).
 import csv
 import io
 import os
-import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -27,7 +26,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import config as module_config
-from .db import STATUTS, BaseDeDonnees
+from .db import STATUTS, BaseDeDonnees, instant_iso
 from .filtres import filtrer_offres
 from .synchroniseur import Synchroniseur
 
@@ -48,6 +47,34 @@ async def cycle_de_vie(app: FastAPI):
 
 app = FastAPI(title="JobHub", lifespan=cycle_de_vie)
 app.mount("/statique", StaticFiles(directory=str(DOSSIER_STATIQUE)), name="statique")
+
+# --------------------------------------------------------------------- sécurité
+# En-têtes de sécurité appliqués à toutes les réponses (pages et API).
+# Le CSP interdit scripts/styles/frames externes : la seule origine autorisée
+# est le serveur local ; l'icône SVG encodée en data: reste permise (img-src).
+EN_TETES_SECURITE = {
+    "Content-Security-Policy": (
+        "default-src 'self'; "
+        "script-src 'self'; "
+        "style-src 'self'; "
+        "img-src 'self' data:; "
+        "connect-src 'self'; "
+        "form-action 'self'; "
+        "frame-ancestors 'none'; "
+        "base-uri 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+    "Permissions-Policy": "geolocation=(), camera=(), microphone=(), payment=()",
+}
+
+
+@app.middleware("http")
+async def ajouter_en_tetes_securite(request, call_next):
+    reponse = await call_next(request)
+    for cle, valeur in EN_TETES_SECURITE.items():
+        reponse.headers.setdefault(cle, valeur)
+    return reponse
 
 
 # --------------------------------------------------------------------- pages
@@ -84,8 +111,50 @@ def maj_config(modifications: dict):
             config["mots_cles"] = [str(m).strip() for m in valeur if str(m).strip()]
         elif cle == "teletravail":
             config["teletravail"] = bool(valeur)
+        elif cle == "centre" and isinstance(valeur, dict):
+            # Validation explicite : un rayon non numérique (null, texte, NaN)
+            # corromprait toute la suite (float(None) -> 500 sur /api/offres).
+            if "rayon_km" in valeur:
+                try:
+                    valeur = dict(valeur, rayon_km=float(valeur["rayon_km"]))
+                except (TypeError, ValueError):
+                    raise HTTPException(
+                        status_code=400, detail="rayon_km doit être un nombre"
+                    )
+            config["centre"] = module_config.fusionner(config["centre"], valeur)
+        elif cle == "synchronisation" and isinstance(valeur, dict):
+            if "max_resultats" in valeur:
+                try:
+                    valeur = dict(valeur, max_resultats=int(valeur["max_resultats"]))
+                except (TypeError, ValueError):
+                    raise HTTPException(
+                        status_code=400, detail="max_resultats doit être un entier"
+                    )
+                if valeur["max_resultats"] < 1:
+                    raise HTTPException(
+                        status_code=400, detail="max_resultats doit être au moins 1"
+                    )
+            config["synchronisation"] = module_config.fusionner(config["synchronisation"], valeur)
+        elif cle == "salaire" and isinstance(valeur, dict):
+            # Validation : des seuils non numériques (texte, null) feraient
+            # planter le catégoriage salaire pendant la synchronisation
+            # (float(None)/float("abc") -> ValueError à chaque synchro).
+            for champ in ("min_mensuel_brut", "min_annuel_brut"):
+                if champ in valeur:
+                    try:
+                        valeur = dict(valeur)
+                        valeur[champ] = float(valeur[champ])
+                    except (TypeError, ValueError):
+                        raise HTTPException(
+                            status_code=400, detail=f"{champ} doit être un nombre"
+                        )
+            config["salaire"] = module_config.fusionner(config.get("salaire", {}), valeur)
         elif cle in sections_autorisees and isinstance(valeur, dict):
-            config[cle] = module_config._fusionner(config[cle], valeur)
+            config[cle] = module_config.fusionner(config[cle], valeur)
+    # La section « api » n'est JAMAIS réécrite depuis les valeurs résolues
+    # (.env / variables d'environnement) : on relit ce qui figure sur disque,
+    # pour qu'une sauvegarde du dashboard ne copie pas des secrets hors du .env.
+    config["api"] = module_config.section_api_disque()
     module_config.ecrire_config(config)
     return {"ok": True}
 
@@ -105,12 +174,41 @@ def _construire_criteres(
         "mots_cles": [m for m in mots.split(",") if m.strip()] if mots is not None
         else config.get("mots_cles", []),
         "q": q or "",
-        "rayon_km": float(rayon) if rayon is not None else float(config["centre"].get("rayon_km", 20)),
+        "rayon_km": float(rayon) if rayon is not None else _rayon_depuis_config(config),
         "teletravail": bool(teletravail) if teletravail is not None else bool(config.get("teletravail", True)),
         "categorie": categorie,
         "statut": statut,
         "masquer_refusees": bool(masquer_refusees),
     }
+
+
+def _rayon_depuis_config(config: dict) -> float:
+    """Lit centre.rayon_km en tolérant une valeur absente, nulle ou invalide.
+
+    `dict.get("rayon_km", 20)` ne renvoie le défaut que si la clé est ABSENTE :
+    un `rayon_km: null` en config ferait planter `float(None)` (HTTP 500).
+    """
+    try:
+        valeur = float(config.get("centre", {}).get("rayon_km"))
+    except (TypeError, ValueError):
+        return 20.0
+    return valeur if valeur > 0 else 20.0
+
+
+def _est_nouvelle(premier_vue, derniere_consultation: str, instant_consultation) -> bool:
+    """True si l'offre a été détectée après la dernière consultation du tableau de bord.
+
+    Comparaison d'instants parsés (robuste au passage heure d'été/hiver, où la
+    comparaison lexicographique de chaînes ISO échoue) ; repli sur la comparaison
+    de chaînes si un horodatage est illisible.
+    """
+    if not premier_vue:
+        return False
+    if instant_consultation is not None:
+        instant_vue = instant_iso(premier_vue)
+        if instant_vue is not None:
+            return instant_vue > instant_consultation
+    return premier_vue > derniere_consultation
 
 
 @app.get("/api/offres")
@@ -130,8 +228,11 @@ def liste_offres(
     )
     lignes = filtrer_offres(base_donnees.lister_offres(), criteres, config["centre"])
     derniere_consultation = base_donnees.get_etat("derniere_consultation") or ""
+    instant_consultation = instant_iso(derniere_consultation)
     for offre in lignes:
-        offre["nouvelle"] = bool(offre.get("premier_vue") and offre["premier_vue"] > derniere_consultation)
+        offre["nouvelle"] = _est_nouvelle(
+            offre.get("premier_vue"), derniere_consultation, instant_consultation
+        )
     return {"offres": lignes, "total": len(lignes)}
 
 
@@ -166,11 +267,12 @@ def etat_serveur():
 
 @app.post("/api/sync")
 def declencher_synchro():
-    """Synchronisation manuelle (bouton du dashboard). Une seule à la fois."""
-    if synchroniseur.en_cours:
-        return {"demarree": False, "message": "Une synchronisation est déjà en cours."}
-    threading.Thread(target=synchroniseur.synchroniser_maintenant, daemon=True).start()
-    return {"demarree": True}
+    """Synchronisation manuelle (bouton du dashboard). Une seule à la fois :
+    la réservation est atomique, un double-clic ne met pas une seconde synchro
+    en file d'attente (chaque synchro complète consomme le quota API)."""
+    if synchroniseur.lancer_arriere_plan():
+        return {"demarree": True}
+    return {"demarree": False, "message": "Une synchronisation est déjà en cours."}
 
 
 @app.post("/api/consultation")
@@ -181,6 +283,19 @@ def marquer_consultation():
 
 
 # ------------------------------------------------------------------- export
+def _securiser_cellule_csv(valeur) -> str:
+    """Neutralise une cellule commençant par =, +, - ou @ (injection de formules Excel).
+
+    Les champs texte libre (notes) sont le risque : « =1+1 » ou « =cmd|... »
+    seraient exécutés par Excel à l'ouverture de l'export. Le préfixe « ' »
+    force Excel à traiter la cellule comme du texte.
+    """
+    texte = "" if valeur is None else str(valeur)
+    if texte[:1] in ("=", "+", "-", "@"):
+        return "'" + texte
+    return texte
+
+
 @app.get("/api/export.csv")
 def export_csv(
     mots: str | None = None,
@@ -210,8 +325,13 @@ def export_csv(
         tampon.write("\ufeff")
         exporteur = csv.writer(tampon, delimiter=";", quoting=csv.QUOTE_ALL)
         exporteur.writerow(entetes)
+        # L'en-tête est émis MÊME si la sélection ne donne aucun résultat
+        # (sinon le fichier téléchargé est totalement vide).
+        yield tampon.getvalue()
+        tampon.seek(0)
+        tampon.truncate(0)
         for offre in lignes:
-            exporteur.writerow([offre.get(c, "") for c in colonnes])
+            exporteur.writerow([_securiser_cellule_csv(offre.get(c)) for c in colonnes])
             yield tampon.getvalue()
             tampon.seek(0)
             tampon.truncate(0)

@@ -3,51 +3,68 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="JobHub — agrégateur local d'offres d'emploi autour de Mazan (84) : filtres, suivi des candidatures et notifications.">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0d1117">
   <title>JobHub — Offres d'emploi</title>
   <link rel="stylesheet" href="/statique/style.css">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💼</text></svg>">
 </head>
 <body>
 
+  <!-- Message si JavaScript est désactivé : l'application ne peut pas démarrer,
+       mieux vaut l'expliquer clairement qu'afficher une page vide. -->
+  <noscript>
+    <div class="banniere-erreur">JobHub nécessite JavaScript pour fonctionner. Activez-le dans les réglages de votre navigateur, puis rechargez la page.</div>
+  </noscript>
+
+  <!-- Lien d'échappement : accessible au saut de tabulation, pour aller au contenu -->
+  <a class="lien-echappement" href="#contenu-principal">Aller au contenu principal</a>
+
   <!-- ============================ EN-TÊTE ============================ -->
   <header>
-    <div class="logo">
-      <span class="logo-curseur">▓</span> JobHub
+    <h1 class="logo">
+      <span class="logo-curseur" aria-hidden="true">▓</span> JobHub
       <span class="logo-sous-titre">// agrégateur d'offres — secteur de Mazan (84)</span>
-    </div>
+    </h1>
     <div class="entete-droite">
-      <div id="bandeau-demo" class="bandeau-demo cache" title="Aucun identifiant France Travail configuré : offres fictives de test.">
-        ⚠ MODE DÉMO — renseignez FT_CLIENT_ID / FT_CLIENT_SECRET dans .env
+      <div id="bandeau-demo" class="bandeau-demo cache" role="status" title="Aucun identifiant France Travail configuré : offres fictives de test.">
+        <span aria-hidden="true">⚠</span> MODE DÉMO — renseignez FT_CLIENT_ID / FT_CLIENT_SECRET dans .env
       </div>
       <div class="bloc-sync">
         <div class="sync-ligne">Dernière synchro : <span id="derniere-synchro">—</span></div>
         <div class="sync-ligne">Prochaine dans <span id="compte-a-rebours" class="compte-a-rebours">--:--</span></div>
       </div>
-      <button id="bouton-sync" class="bouton" title="Lancer une synchronisation maintenant">⟳ Synchroniser</button>
+      <button type="button" id="bouton-sync" class="bouton" title="Lancer une synchronisation maintenant"><span aria-hidden="true">⟳</span> Synchroniser</button>
       <label class="bascule" title="Activer / désactiver les notifications navigateur">
         <input type="checkbox" id="interrupteur-notifications">
-        <span class="curseur"></span>
-        <span id="libelle-notifications">🔔 Notifications</span>
+        <span class="curseur" aria-hidden="true"></span>
+        <span id="icone-notifications" aria-hidden="true">🔕</span>
+        <span id="libelle-notifications">Notifications OFF</span>
       </label>
     </div>
   </header>
 
-  <!-- Bannière d'erreur API (quota, authentification...) -->
-  <div id="banniere-erreur" class="banniere-erreur cache"></div>
+  <!-- Bannière d'erreur API (quota, authentification...) : annoncée aux lecteurs d'écran -->
+  <div id="banniere-erreur" class="banniere-erreur cache" role="alert"></div>
 
   <!-- ============================ ONGLETS ============================ -->
-  <nav class="onglets">
-    <button class="onglet actif" id="onglet-offres" data-vue="offres">📋 Offres</button>
-    <button class="onglet" id="onglet-suivi" data-vue="suivi">🗂 Suivi des candidatures <span id="compteur-total-suivi" class="compteur"></span></button>
+  <nav class="onglets" aria-label="Vues du tableau de bord">
+    <div role="tablist" aria-label="Offres et suivi des candidatures">
+      <button type="button" class="onglet actif" id="onglet-offres" role="tab"
+              aria-selected="true" aria-controls="vue-offres" data-vue="offres"><span aria-hidden="true">📋</span> Offres</button>
+      <button type="button" class="onglet" id="onglet-suivi" role="tab" tabindex="-1"
+              aria-selected="false" aria-controls="vue-suivi" data-vue="suivi"><span aria-hidden="true">🗂</span> Suivi des candidatures <span id="compteur-total-suivi" class="compteur"></span></button>
+    </div>
   </nav>
 
-  <main>
+  <main id="contenu-principal" tabindex="-1">
     <!-- ======================= VUE « OFFRES » ======================= -->
-    <section id="vue-offres" class="vue">
+    <section id="vue-offres" class="vue" role="tabpanel" aria-labelledby="onglet-offres">
       <div class="filtres" id="filtres-principaux">
-        <div class="filtre-groupe">
-          <span class="filtre-titre">Postes (au moins un mot-clé) :</span>
-          <span id="cases-mots-cles" class="cases-mots-cles"><!-- cases à cocher générées par app.js --></span>
+        <div class="filtre-groupe" role="group" aria-labelledby="titre-mots-cles">
+          <span class="filtre-titre" id="titre-mots-cles">Postes (au moins un mot-clé) :</span>
+          <div id="cases-mots-cles" class="cases-mots-cles"><!-- cases à cocher générées par app.js --></div>
         </div>
         <div class="filtre-groupe">
           <label class="filtre-champ">Rayon
@@ -70,43 +87,59 @@
             </select>
           </label>
           <input type="search" id="filtre-recherche" class="filtre-recherche"
-                 placeholder="🔍 Recherche libre (titre, entreprise, ville…)">
+                 aria-label="Recherche libre (titre, entreprise, ville)"
+                 autocomplete="off" enterkeyhint="search"
+                 placeholder="Titre, entreprise, ville…">
         </div>
       </div>
-      <div id="resume-offres" class="resume"></div>
-      <div id="liste-offres" class="liste"><!-- offres --></div>
+      <div id="resume-offres" class="resume" role="status"></div>
+      <div id="liste-offres" class="liste" aria-busy="true">
+        <!-- État de chargement initial : squelettes remplacés par app.js -->
+        <div class="squelettes" aria-hidden="true">
+          <div class="squelette-carte"></div>
+          <div class="squelette-carte"></div>
+          <div class="squelette-carte"></div>
+        </div>
+      </div>
     </section>
 
     <!-- =================== VUE « SUIVI CANDIDATURES » =================== -->
-    <section id="vue-suivi" class="vue cache">
+    <section id="vue-suivi" class="vue cache" role="tabpanel" aria-labelledby="onglet-suivi">
       <div class="filtres">
-        <div class="filtre-groupe">
+        <div class="filtre-groupe" role="group" aria-label="Filtrer par statut de candidature">
           <span class="filtre-titre">Statut :</span>
-          <span id="filtres-statuts" class="filtres-statuts"><!-- pastilles générées par app.js --></span>
+          <div id="filtres-statuts" class="filtres-statuts"><!-- pastilles générées par app.js --></div>
         </div>
         <div class="filtre-groupe">
           <label class="filtre-champ case-a-cocher">
             <input type="checkbox" id="filtre-masquer-refusees"> Masquer les refusées
           </label>
-          <button id="bouton-export" class="bouton" title="Exporter la sélection en CSV (Excel)">⬇ Export CSV / Excel</button>
+          <button type="button" id="bouton-export" class="bouton" title="Exporter la sélection en CSV (Excel)"><span aria-hidden="true">⬇</span> Export CSV / Excel</button>
         </div>
       </div>
-      <div id="liste-suivi" class="liste"><!-- offres avec statuts --></div>
+      <div id="liste-suivi" class="liste" aria-busy="true">
+        <!-- État de chargement initial : squelettes remplacés par app.js -->
+        <div class="squelettes" aria-hidden="true">
+          <div class="squelette-carte"></div>
+          <div class="squelette-carte"></div>
+          <div class="squelette-carte"></div>
+        </div>
+      </div>
     </section>
   </main>
 
   <!-- ======================= PANNEAU LATÉRAL ======================= -->
-  <aside id="panneau-lateral" class="panneau cache">
+  <aside id="panneau-lateral" class="panneau cache" role="dialog" aria-modal="true" aria-labelledby="panneau-titre">
     <div class="panneau-entete">
-      <span class="panneau-titre">Fiche offre</span>
-      <button id="fermer-panneau" class="bouton-fermer" title="Fermer">✕</button>
+      <span class="panneau-titre" id="panneau-titre">Fiche offre</span>
+      <button type="button" id="fermer-panneau" class="bouton-fermer" aria-label="Fermer la fiche offre" title="Fermer (Échap)">✕</button>
     </div>
     <div id="panneau-contenu" class="panneau-contenu"><!-- rempli par app.js --></div>
   </aside>
 
-  <!-- Notification toast (copie, actions) -->
-  <div id="toast" class="toast cache"></div>
+  <!-- Notification toast (copie, actions) : annoncée poliment aux lecteurs d'écran -->
+  <div id="toast" class="toast cache" role="status" aria-live="polite"></div>
 
-  <script src="/statique/app.js"></script>
+  <script src="/statique/app.js" defer></script>
 </body>
 </html>

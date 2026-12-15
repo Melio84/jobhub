@@ -52,9 +52,19 @@ def _rechercher(params: dict, jetons) -> list:
             reponse = requests.get(URL_RECHERCHE, params=params, headers=_en_tete(jetons), timeout=30)
         except requests.RequestException as erreur:
             raise ErreurAPI(f"API France Travail injoignable : {erreur}")
-        if reponse.status_code == 401 and tentative == 0:
-            jetons.invalider()  # jeton expiré : régénéré automatiquement, on réessaie
-            continue
+        if reponse.status_code == 401:
+            if tentative == 0:
+                jetons.invalider()  # jeton expiré : régénéré automatiquement, on réessaie
+                continue
+            # Second 401 : identifiants/abonnement inutilisables. On remonte
+            # une erreur explicite plutôt que de prétendre qu'une synchro a
+            # réussi avec 0 résultat (le dashboard affichera le vrai problème).
+            raise ErreurAuthentification(
+                "API France Travail : authentification refusée (HTTP 401) même "
+                "après régénération du jeton. Vérifiez FT_CLIENT_ID / "
+                "FT_CLIENT_SECRET dans .env et que votre abonnement « API Offres "
+                "d'emploi » est actif (voir le guide)."
+            )
         if reponse.status_code in (403, 429):
             raise ErreurAPI(
                 "Quota API France Travail atteint ou accès refusé (HTTP "
@@ -127,9 +137,28 @@ def fetch_offres(config: dict, jetons) -> list:
     centre = config["centre"]
     rayon = int(centre.get("rayon_km") or 20)
     commune = centre.get("commune")  # code INSEE (84072 = Mazan)
-    max_resultats = int(config.get("synchronisation", {}).get("max_resultats", 150))
-    delai = float(config.get("synchronisation", {}).get("delai_entre_appels_secondes", 0.4))
+    try:
+        max_resultats = int(config.get("synchronisation", {}).get("max_resultats", 150))
+    except (TypeError, ValueError):
+        max_resultats = 150
+    # Borne valide : la règle API est 0-149 ; une valeur ≤ 0 produirait un
+    # paramètre « range » invalide (« 0--1 »).
+    max_resultats = max(1, min(max_resultats, 150))
+    # Tolérance aux valeurs invalides éditées à la main dans config.json :
+    # une synchro ne doit jamais mourir sur un « delai » ou un seuil texte.
+    try:
+        delai = float(config.get("synchronisation", {}).get("delai_entre_appels_secondes", 0.4))
+    except (TypeError, ValueError):
+        delai = 0.4
     seuils = config.get("salaire", {})
+    try:
+        seuil_mois = float(seuils.get("min_mensuel_brut", 3000))
+    except (TypeError, ValueError):
+        seuil_mois = 3000.0
+    try:
+        seuil_an = float(seuils.get("min_annuel_brut", 36000))
+    except (TypeError, ValueError):
+        seuil_an = 36000.0
 
     vus = set()
     offres = []
@@ -147,8 +176,8 @@ def fetch_offres(config: dict, jetons) -> list:
                                   if isinstance(brut.get("salaire"), dict) else None,
                                   "periode": brut.get("salaire", {}).get("periode")
                                   if isinstance(brut.get("salaire"), dict) else None}),
-                float(seuils.get("min_mensuel_brut", 3000)),
-                float(seuils.get("min_annuel_brut", 36000)),
+                seuil_mois,
+                seuil_an,
             )
             offres.append(offre)
 
@@ -158,7 +187,7 @@ def fetch_offres(config: dict, jetons) -> list:
             "motsCles": mot_cle,
             "commune": commune,
             "distance": rayon,
-            "range": f"0-{min(max_resultats, 150) - 1}",
+            "range": f"0-{max_resultats - 1}",
         }
         ajouter(_rechercher(params, jetons))
         time.sleep(delai)
@@ -167,7 +196,7 @@ def fetch_offres(config: dict, jetons) -> list:
         if config.get("teletravail"):
             params_sans_geo = {
                 "motsCles": mot_cle,
-                "range": f"0-{min(max_resultats, 150) - 1}",
+                "range": f"0-{max_resultats - 1}",
             }
             nouvelles = _rechercher(params_sans_geo, jetons)
             # On ne conserve que celles qui mentionnent réellement le télétravail.

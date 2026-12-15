@@ -19,16 +19,55 @@ import math
 import re
 import unicodedata
 
-# Mots détectant une offre en télétravail / visio.
+# Expressions non ambiguës détectant le télétravail (simple sous-chaîne).
 MOTS_TELETRAVAIL = [
     "télétravail", "teletravail", "full remote", "remote", "home office",
-    "home-office", "télétravailler", "travail à domicile", "visio",
+    "home-office", "télétravailler", "travail à domicile",
 ]
+
+# Mot ambigu exigeant une limite de mots : « visio » matche « visio », « visioconférence »
+# mais JAMAIS « vision », « division », « télévisions ».
+_MOTIF_VISIO = re.compile(r"\bvisio(?!n)", re.UNICODE)
 
 # Facteurs de conversion vers un revenu BRUT ANNUEL selon la période.
 _FACTEUR_ANNUEL = {"M": 12, "H": 1820.0, "J": 260.0, "S": 52.0}
 
-_REGEX_NOMBRE = re.compile(r"(\d[\d\s\u202f.]*)\s*([kK])?", re.UNICODE)
+# Montant écrit dans un libellé : chiffres avec séparateurs français (espace
+# normale, espace insécable fine, point, virgule) et multiplicateur « k »
+# optionnel. Exemples : « 42 000 », « 2.500 », « 15,5 », « 36K », « 2,5k ».
+_REGEX_MONTANT = re.compile(r"(\d+(?:[.,\s\u202f\u00a0]\d+)*)\s*([kK])?", re.UNICODE)
+
+# « an »/« ans »/« annuel » en mot ENTIER : évite les faux positifs comme
+# « chantier », « standard », « instance » qui contiennent « an ».
+_MOTIF_AN = re.compile(r"\b(?:an[s]?|annuel(?:le)?s?)\b", re.UNICODE)
+
+# Heure abrégée après un montant : « 15 €/h », « 15,5 € /h », « 20h ». Ne matche
+# pas « H/F » (pas de chiffre avant) ni « heure »/« horaire » (déjà gérés).
+_MOTIF_H = re.compile(r"\d\s*(?:€\s*)?/?\s*h\b", re.UNICODE)
+
+
+def _convertir_montant(brut: str):
+    """Convertit un montant écrit en float ; None si illisible.
+
+    Séparateurs français :
+      - espaces (normale, insécable fine, insécable) : toujours des
+        séparateurs de milliers (« 42 000 » -> 42000) ;
+      - point ou virgule : décIMAL si suivi d'exactement 1 à 2 chiffres
+        (« 15,5 » -> 15.5, « 15.5 » -> 15.5), séparateur de milliers
+        sinon (« 2.500 » -> 2500, « 2,500 » -> 2500).
+    """
+    texte = re.sub(r"[\s\u202f\u00a0]", "", str(brut))
+    # Le motif CONSOMME le séparateur et les chiffres qui suivent (groupe 1) :
+    # la remplacement doit donc les réinjecter après le point décimal.
+    texte = re.sub(
+        r"[.,](\d*)",
+        lambda m: ("." if len(m.group(1)) <= 2 else "") + m.group(1),
+        texte,
+    )
+    try:
+        return float(texte)
+    except ValueError:
+        return None
 
 
 def normaliser_texte(texte: str) -> str:
@@ -43,7 +82,15 @@ def normaliser_texte(texte: str) -> str:
 def detecter_teletravail(*textes) -> bool:
     """Vrai si l'un des textes mentionne le télétravail / la visio."""
     combine = normaliser_texte(" ".join(str(t) for t in textes if t))
-    return any(mot in combine for mot in MOTS_TELETRAVAIL)
+    if any(mot in combine for mot in _MOTS_TELETRAVAIL_NORMALISES):
+        return True
+    return bool(_MOTIF_VISIO.search(combine))
+
+
+# Les entrées de MOTS_TELETRAVAIL sont comparées à un texte SANS accents :
+# on les normalise une fois pour toutes (« travail à domicile » matcherait
+# sinon jamais « travail a domicile » dans le texte normalisé).
+_MOTS_TELETRAVAIL_NORMALISES = [normaliser_texte(m) for m in MOTS_TELETRAVAIL]
 
 
 def distance_haversine(lat1, lon1, lat2, lon2):
@@ -89,7 +136,12 @@ def analyser_salaire(salaire) -> dict:
             numeric = float(str(valeur).replace(",", "."))
             facteur = _FACTEUR_ANNUEL.get(periode)
             if periode == "U":  # période inconnue : deviner depuis le libellé
-                if "/an" in texte or "an" in texte:
+                # Multiplicateur « k » présent dans le libellé mais absent de la
+                # valeur : « 2,5 » + « 2,5 k € /mois » -> 2500 (et « 42 » +
+                # « 42 K à 48 K € /an » -> 42000).
+                if numeric < 1000 and re.search(r"\d\s*k\b", texte):
+                    numeric *= 1000
+                if "/an" in texte or _MOTIF_AN.search(texte):
                     facteur = 1.0
                 else:
                     facteur = 12.0
@@ -102,28 +154,26 @@ def analyser_salaire(salaire) -> dict:
     # Sinon : analyse du libellé (« 30 K à 36 K € /an », « 2 500 € brut/mois »...).
     if not texte:
         return resultat
-    nombres = _REGEX_NOMBRE.findall(texte)
     montants = []
-    for brut, kilo in nombres:
-        try:
-            nombre = float(brut.replace(" ", "").replace("\u202f", "").replace(".", ""))
-        except ValueError:
+    for brut, kilo in _REGEX_MONTANT.findall(texte):
+        nombre = _convertir_montant(brut)
+        if nombre is None:
             continue
         if kilo:
             nombre *= 1000
-        if 5 <= nombre <= 200000:  # couvre 15 €/h comme 150 K €/an
+        if 5 <= nombre <= 200000:  # couvre 15,5 €/h comme 150 K €/an
             montants.append(nombre)
     if not montants:
         return resultat
 
     # Détection de la période depuis le libellé (« /an », « annuel », « /mois », « mensuel »...).
-    if "heure" in texte or "horaire" in texte:
+    if "heure" in texte or "horaire" in texte or _MOTIF_H.search(texte):
         facteur = _FACTEUR_ANNUEL["H"]
     elif "jour" in texte or "journalier" in texte:
         facteur = _FACTEUR_ANNUEL["J"]
     elif "mois" in texte or "mensuel" in texte:
         facteur = 12.0
-    elif "an" in texte or "annuel" in texte:  # "/an", "par an", "annuel"...
+    elif _MOTIF_AN.search(texte) or "/an" in texte:  # "/an", "par an", "annuel"...
         facteur = 1.0
     elif periode in _FACTEUR_ANNUEL:
         facteur = _FACTEUR_ANNUEL[periode]
@@ -154,13 +204,61 @@ def categoriser_salaire(analyse: dict, seuil_mois: float, seuil_an: float) -> st
     return "ok"
 
 
+# Règles de féminisation des intitulés de postes français :
+# suffixe masculin -> formes féminines générées. Un mot-clé peut matcher
+# plusieurs règles ; les suffixes les plus longs sont testés en premier.
+_REGLES_FEMININES = [
+    ("ateur", ("atrice",)),      # intégrateur -> intégratrice, formateur -> formatrice
+    ("teur", ("trice",)),        # auditeur -> auditrice, facteur -> factrice
+    ("seur", ("seuse",)),        # chercheur -> chercheuse
+    ("leur", ("leuse",)),        # contrôleur -> contrôleuse
+    ("eur", ("rice", "euse")),   # directeur -> directrice, chômeur -> chômeuse
+]
+
+# Cache des expressions régulières compilées par mot-clé (la config change rarement).
+_MOTIFS_MOTS_CLES: dict = {}
+
+
+def _motif_mot_cle(mot_cle: str) -> "re.Pattern":
+    """Compile le motif d'un mot-clé : base + féminins + suffixes féminin/pluriel.
+
+    « Directeur » matche alors aussi « Directrice », « Directeurs », « Directrice », etc.
+    Les accents sont déjà neutralisés par normaliser_texte (« Gérant » matche « gerante »).
+    """
+    normalise = normaliser_texte(mot_cle).strip()
+    existant = _MOTIFS_MOTS_CLES.get(normalise)
+    if existant is not None:
+        return existant
+
+    variantes = {normalise}
+    for suffixe, feminins in _REGLES_FEMININES:
+        if normalise.endswith(suffixe) and len(normalise) > len(suffixe):
+            racine = normalise[: -len(suffixe)]
+            variantes.update(racine + forme for forme in feminins)
+
+    # Suffixes optionnels : « e » (féminin : gérant->gérante, assistant->assistante,
+    # infirmier->infirmière…) et « s »/« es » (pluriel).
+    # Tri par longueur décroissante : les variantes les plus longues gagnent.
+    alternance = "|".join(
+        re.escape(variante) + r"(?:e|es|s)?"
+        for variante in sorted(variantes, key=len, reverse=True)
+    )
+    # Limites de mots OBLIGATOIRES : sans elles, un mot-clé court comme « IA »
+    # matcherait à l'intérieur de mots plus longs (« Mia », « Initialisation »…).
+    motif = re.compile(rf"\b(?:{alternance})\b", re.UNICODE)
+    _MOTIFS_MOTS_CLES[normalise] = motif
+    return motif
+
+
 def correspond_aux_postes(offre: dict, mots_cles: list) -> bool:
-    """Logique OU : l'offre doit contenir AU MOINS UN mot-clé dans titre/description."""
+    """Logique OU : l'offre doit contenir AU MOINS UN mot-clé (toutes variantes :
+    féminin, pluriel, accent) dans titre/description."""
     combine = normaliser_texte(
         f"{offre.get('titre', '')} {offre.get('description', '')}"
     )
     return any(
-        normaliser_texte(mot_cle) in combine for mot_cle in mots_cles if str(mot_cle).strip()
+        _motif_mot_cle(mot_cle).search(combine)
+        for mot_cle in mots_cles if str(mot_cle).strip()
     )
 
 
@@ -202,6 +300,9 @@ def filtrer_offres(lignes: list, criteres: dict, centre: dict) -> list:
         offre["distance_km"] = distance
 
         # Télétravail : toujours accepté si l'option est activée, même hors rayon.
+        # (Choix volontaire : une offre SANS coordonnées est conservée même si
+        # elle pourrait être hors rayon — la distance est inconnue, mieux vaut
+        # l'afficher « distance n/d » que la masquer silencieusement.)
         est_teletravail = bool(offre.get("teletravail"))
         if est_teletravail and inclure_teletravail:
             pass  # conservée

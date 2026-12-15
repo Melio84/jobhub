@@ -65,12 +65,16 @@ def _lire_env_fichier() -> dict:
     return valeurs
 
 
-def _fusionner(base: dict, surcharge: dict) -> dict:
-    """Fusion récursive de dictionnaires (surcharge écrase base)."""
+def fusionner(base: dict, surcharge: dict) -> dict:
+    """Fusion récursive de dictionnaires (surcharge écrase base).
+
+    Fonction publique : utilisée par main.py pour la mise à jour à chaud
+    de la configuration depuis le dashboard.
+    """
     resultat = dict(base)
     for cle, valeur in surcharge.items():
         if isinstance(valeur, dict) and isinstance(resultat.get(cle), dict):
-            resultat[cle] = _fusionner(resultat[cle], valeur)
+            resultat[cle] = fusionner(resultat[cle], valeur)
         else:
             resultat[cle] = valeur
     return resultat
@@ -92,7 +96,7 @@ def charger_config() -> dict:
         except (json.JSONDecodeError, OSError):
             config_fichier = {}
 
-        config = _fusionner(CONFIG_DEFAUT, config_fichier)
+        config = fusionner(CONFIG_DEFAUT, config_fichier)
 
         # Les identifiants de l'environnement (.env ou variables système) priment.
         env = _lire_env_fichier()
@@ -119,6 +123,29 @@ def ecrire_config(config: dict) -> None:
             json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8"
         )
         temporaire.replace(CHEMIN_CONFIG)
+
+
+def section_api_disque() -> dict:
+    """Section « api » TELLE QU'ÉCRITE sur disque, sans fusion .env/environnement.
+
+    Utilisée avant `ecrire_config` : une sauvegarde du dashboard ne doit jamais
+    recopier dans config.json des secrets qui n'existent qu'en variable
+    d'environnement ou dans le .env (contrat : « les identifiants ne sont
+    jamais touchés ici »).
+    """
+    vide = {"client_id": "", "client_secret": ""}
+    with _verrou:
+        try:
+            brut = json.loads(CHEMIN_CONFIG.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            return dict(vide)
+    api = brut.get("api") if isinstance(brut, dict) else None
+    if not isinstance(api, dict):
+        return dict(vide)
+    return {
+        "client_id": str(api.get("client_id") or ""),
+        "client_secret": str(api.get("client_secret") or ""),
+    }
 
 
 def identifiants_configures(config: dict) -> bool:

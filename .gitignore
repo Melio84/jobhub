@@ -3,7 +3,7 @@
 config.json
 
 # --- DONNÉES PERSONNELLES SENSIBLES : ne jamais committer ---
-*.pdf
+CV_Eric_Vernet.pdf
 *.pdf
 *CV_*.pdf
 *cv_*.pdf

@@ -53,7 +53,7 @@ Fichiers **ignorés par git** (données sensibles ou locales) :
 | `.env` | `FT_CLIENT_ID`, `FT_CLIENT_SECRET` | secrets API |
 | `config.json` | critères + éventuels identifiants | peut contenir des secrets |
 | `jobhub.db`, `jobhub.pid`, `serveur.log` | données locales d'exécution | inutiles dans le dépôt |
-| `*.pdf` | **données personnelles** | NE JAMAIS committer |
+| `CV_Eric_Vernet.pdf`, `*.pdf` | **données personnelles** | NE JAMAIS committer |
 
 À committer sans crainte : le code, `config.example.json`, `.env.example`,
 `.gitignore`, `README.md`, les guides.
@@ -127,6 +127,11 @@ tableau de bord — les deux se synchronisent) :
 - Déduplication **strictement définitive** : la clé primaire SQLite est
   l'ID France Travail ; une offre déjà vue ne peut jamais apparaître deux fois.
 - Le serveur n'écoute que `127.0.0.1` : aucune exposition réseau.
+- **En-têtes de sécurité** sur toutes les réponses : CSP stricte
+  (`script-src 'self'`, aucun script/style externe), `nosniff`,
+  `Referrer-Policy`, `Permissions-Policy`, pages non encadrables.
+- Côté client : tous les contenus API sont échappés avant injection dans le
+  DOM, et seules les URL `http(s)` sont acceptées comme liens cliquables.
 
 ## 7. Structure du projet
 
@@ -152,6 +157,10 @@ offre d'emploi/
 │       (ajouter APEC plus tard = un nouveau module fetch_offres() ici)
 ├── static/
 │   ├── index.html / style.css / app.js   ← dashboard vanilla
+├── tests/
+│   ├── test_jobhub.py            ← logique métier (salaires, filtres, base, CSV, démo)
+│   ├── test_api.py               ← routes API (base et config temporaires, sans serveur)
+│   └── test_connecteurs.py       ← France Travail / OAuth / synchro (HTTP simulé)
 └── jobhub.db                     ← base locale (ignorée par git)
 ```
 
@@ -165,3 +174,22 @@ offre d'emploi/
 | Port 8000 occupé | changer `JOBHUB_PORT` dans `.env`, puis redémarrer |
 | Le navigateur ne s'ouvre pas | ouvrir manuellement http://localhost:8000 |
 | Pas de notifications | vérifier l'interrupteur 🔔, l'autorisation du navigateur, et le son du système |
+
+## 9. Tests automatisés
+
+La bibliothèque de tests n'utilise AUCUNE dépendance externe (unittest de la
+bibliothèque standard ; les appels HTTP sont simulés, jamais réels) :
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+Résultat attendu : `Ran 86 tests … OK`. Les tests utilisent des bases SQLite
+et des configurations **temporaires** : ni `jobhub.db`, ni `config.json`,
+ni `.env` réels ne sont modifiés.
+
+Couverture : analyse et catégorisation des salaires (formats français),
+mots-clés (féminins/pluriels/accents), détection télétravail, distances,
+déduplication et suivi en base, injection de formules CSV, validation des
+requêtes API (400/404), retry OAuth sur 401, quota 429, pannes réseau,
+réservation d'une synchro à la fois, et connecteur de démonstration.

@@ -15,11 +15,9 @@ Garanties :
 """
 
 import threading
-import time
 
 from .auth import ErreurAuthentification, GestionnaireJetons
 from .connecteurs import choisir_connecteur
-from .connecteurs.francetravail import ErreurAPI
 from .db import maintenant_iso
 
 
@@ -28,6 +26,7 @@ class Synchroniseur:
         self._base = base
         self._obtenir_config = obtenir_config
         self._verrou_sync = threading.Lock()   # garantit une seule sync à la fois
+        self._reservation = threading.Lock()   # rejette les lancements manuels en double
         self._jetons = None                    # gestionnaire de jetons France Travail
         self._thread = None
         self._arret = threading.Event()
@@ -46,12 +45,56 @@ class Synchroniseur:
         # Première synchro immédiate au démarrage, puis toutes les `intervalle_minutes`.
         self.synchroniser_maintenant()
         while not self._arret.is_set():
-            config = self._obtenir_config()
-            intervalle = float(config.get("synchronisation", {}).get("intervalle_minutes", 15)) * 60
-            # Attente par pas de 5 s pour réagir vite à l'arrêt.
-            for _ in range(int(intervalle // 5)):
-                if self._arret.wait(5):
-                    return
+            try:
+                config = self._obtenir_config()
+                try:
+                    minutes = float(config.get("synchronisation", {}).get("intervalle_minutes", 15))
+                except (TypeError, ValueError):
+                    minutes = 15.0
+            except Exception as erreur:
+                # Une config illisible ne doit JAMAIS tuer le thread de synchro :
+                # on le journalise et on réessaie bientôt.
+                self._journaliser_erreur(erreur)
+                self._attendre(60)
+                continue
+            # Garde-fou : jamais moins d'une synchronisation par minute,
+            # même si la config à chaud est invalide (0, négatif, texte…).
+            intervalle = max(60.0, minutes * 60)
+            self._attendre(intervalle)
+
+    def _attendre(self, secondes: float) -> None:
+        """Attend par pas de 5 s pour réagir vite à l'arrêt."""
+        for _ in range(max(1, int(secondes // 5))):
+            if self._arret.wait(5):
+                return
+
+    def _journaliser_erreur(self, erreur) -> None:
+        """Mémorise une erreur dans l'état (affichée par le dashboard), sans planter."""
+        try:
+            self._base.set_etat("derniere_erreur", f"Configuration illisible : {erreur}")
+        except Exception:
+            pass  # même la base est injoignable : silence plutôt que mort du thread
+
+    # ------------------------------------------------------------------ lancement manuel
+    def lancer_arriere_plan(self) -> bool:
+        """Lance une synchro en arrière-plan ; False si une autre est déjà réservée.
+
+        Contrairement à un simple test de `en_cours` (posé APRÈS acquisition du
+        verrou), la réservation est atomique : deux clics rapides sur « Synchroniser »
+        ne peuvent pas mettre deux synchros complètes en file d'attente (chaune
+        consomme le quota API).
+        """
+        if not self._reservation.acquire(blocking=False):
+            return False
+
+        def _tour():
+            try:
+                self.synchroniser_maintenant()
+            finally:
+                self._reservation.release()
+
+        threading.Thread(target=_tour, daemon=True, name="jobhub-sync-manuelle").start()
+        return True
 
     # ------------------------------------------------------------------- synchro
     def synchroniser_maintenant(self) -> dict:
@@ -64,11 +107,13 @@ class Synchroniseur:
 
                 # (Ré)instancie le gestionnaire de jetons si besoin (identifiants changes).
                 if nom_connecteur == "France Travail":
-                    if (self._jetons is None
-                            or self._jetons._client_id != config["api"]["client_id"]
-                            or self._jetons._client_secret != config["api"]["client_secret"]):
+                    if self._jetons is None or not self._jetons.est_pour(
+                        config["api"].get("client_id", ""),
+                        config["api"].get("client_secret", ""),
+                    ):
                         self._jetons = GestionnaireJetons(
-                            config["api"]["client_id"], config["api"]["client_secret"]
+                            config["api"].get("client_id", ""),
+                            config["api"].get("client_secret", ""),
                         )
 
                 offres = connecteur.fetch_offres(config, self._jetons)
@@ -89,7 +134,7 @@ class Synchroniseur:
                 self._base.set_etat("derniere_synchro", resume["heure"])
                 self._base.set_etat("derniere_erreur", "")
                 return resume
-            except (ErreurAuthentification, ErreurAPI, Exception) as erreur:
+            except Exception as erreur:
                 message = str(erreur)
                 self._base.set_etat("derniere_erreur", message)
                 self._base.set_etat("derniere_synchro_echouee", maintenant_iso())

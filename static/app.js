@@ -18,7 +18,7 @@ const etatApp = {
   offres: [],            // offres de la vue « Offres »
   offresSuivi: [],       // offres de la vue « Suivi »
   vueActive: "offres",
-  idsConnus: null,       // ids vus au premier chargement (détection de nouveauté)
+  idsNotifies: new Set(), // ids déjà notifiés (pas de notification en double)
   minuterieCompte: null,
   minuterieSondage: null,
   derniereSynchroVue: "",
@@ -46,6 +46,20 @@ function echapperHtml(texte) {
   return div.innerHTML;
 }
 
+/**
+ * N'accepte que les URL http(s) absolues. Les données viennent de l'API
+ * France Travail : une valeur corrompue ou malveillante (« javascript:… »)
+ * ne doit jamais devenir un lien cliquable (sécurité côté client).
+ */
+function urlSur(url) {
+  try {
+    const u = new URL(String(url || ""), window.location.origin);
+    return (u.protocol === "https:" || u.protocol === "http:") ? u.href : "";
+  } catch {
+    return "";
+  }
+}
+
 function formaterDateHeure(iso) {
   if (!iso) return "—";
   const date = new Date(iso);
@@ -54,6 +68,58 @@ function formaterDateHeure(iso) {
     day: "2-digit", month: "2-digit", year: "numeric",
     hour: "2-digit", minute: "2-digit",
   });
+}
+
+/* Statuts connus : liste de confiance utilisée pour filtrer toute valeur
+   provenant du serveur avant de l'utiliser en classe CSS (défense en
+   profondeur : une donnée corrompue ne peut pas injecter de classe arbitraire). */
+const STATUTS_CONnus = ["Nouvelle", "Sauvegardée", "Postulée", "Entretien", "Refusée"];
+
+/**
+ * Traduit une erreur technique en message compréhensible pour un humain.
+ * Les erreurs brutes (« Failed to fetch », « HTTP 500 ») ne veulent rien dire
+ * pour l'utilisateur : on propose plutôt la cause probable et l'action à faire.
+ */
+function messageErreurLisible(erreur) {
+  const brut = String((erreur && erreur.message) || "");
+  if (/failed to fetch|networkerror|load failed|err_connection/i.test(brut)) {
+    return "Serveur JobHub injoignable. Vérifiez qu'il est démarré (double-clic sur DEMARRER.bat), puis réessayez.";
+  }
+  if (/HTTP 5\d\d/.test(brut)) {
+    return "Le serveur local a rencontré une erreur interne. Réessayez dans un instant ; si le problème persiste, consultez serveur.log.";
+  }
+  if (/HTTP 4\d\d/.test(brut)) {
+    return `Requête refusée par le serveur (${brut}). Vérifiez les critères choisis, puis réessayez.`;
+  }
+  return brut || "Erreur inconnue.";
+}
+
+/**
+ * Affiche un bloc d'erreur avec une action « Réessayer » (rôle alert pour les
+ * lecteurs d'écran). Remplace le simple texte « Erreur de chargement : … ».
+ */
+function afficherErreurListe(conteneur, erreur, reessayer) {
+  conteneur.setAttribute("aria-busy", "false");
+  conteneur.innerHTML = "";
+  const bloc = document.createElement("div");
+  bloc.className = "etat-erreur";
+  bloc.setAttribute("role", "alert");
+  const paragraphe = document.createElement("p");
+  paragraphe.textContent = `⚠ ${messageErreurLisible(erreur)}`;
+  const bouton = document.createElement("button");
+  bouton.type = "button";
+  bouton.className = "bouton";
+  bouton.textContent = "⟳ Réessayer";
+  bouton.addEventListener("click", () => { reessayer().catch(() => { /* erreur déjà affichée */ }); });
+  bloc.append(paragraphe, bouton);
+  conteneur.appendChild(bloc);
+}
+
+/** Met à jour l'intitulé de la bascule de notifications (texte + icône). */
+function majLibelleNotifications(actif) {
+  $("#libelle-notifications").textContent = actif ? "Notifications ON" : "Notifications OFF";
+  const icone = $("#icone-notifications");
+  if (icone) icone.textContent = actif ? "🔔" : "🔕";
 }
 
 function afficherToast(message) {
@@ -172,6 +238,14 @@ function rendreCasesMotsCles(config) {
     label.appendChild(entree);
     label.appendChild(document.createTextNode(mot));
     entree.addEventListener("change", async () => {
+      // Garde-fou : au moins un mot-clé doit rester actif (sinon la config
+      // garderait tous les mots-clés alors que l'UI montrerait tout décoché).
+      const restants = document.querySelectorAll("#cases-mots-cles input:checked");
+      if (!entree.checked && restants.length === 0) {
+        entree.checked = true;
+        afficherToast("Au moins un mot-clé doit rester actif");
+        return;
+      }
       label.classList.toggle("active", entree.checked);
       await persisterEtRecharger();
     });
@@ -186,13 +260,24 @@ function rendrePastillesStatuts(compte) {
   conteneur.innerHTML = "";
   const creer = (libelle, valeur, actif) => {
     const bouton = document.createElement("button");
+    bouton.type = "button";
     bouton.className = "pastille-statut" + (actif ? " active" : "");
+    bouton.setAttribute("aria-pressed", actif ? "true" : "false");
     bouton.dataset.statut = valeur;
     bouton.textContent = `${libelle} (${compte ? compte[valeur] || 0 : 0})`;
-    bouton.addEventListener("click", () => {
-      conteneur.querySelectorAll(".pastille-statut").forEach((p) => p.classList.remove("active"));
+    bouton.addEventListener("click", async () => {
+      conteneur.querySelectorAll(".pastille-statut").forEach((p) => {
+        p.classList.remove("active");
+        p.setAttribute("aria-pressed", "false");
+      });
       bouton.classList.add("active");
-      chargerOffres();
+      bouton.setAttribute("aria-pressed", "true");
+      // Le filtre par statut ne concerne que la vue « Suivi ».
+      try {
+        await chargerSuivi();
+      } catch (erreur) {
+        afficherToast(`Erreur : ${erreur.message}`);
+      }
     });
     conteneur.appendChild(bouton);
   };
@@ -210,13 +295,28 @@ function carteOffre(offre, avecStatut) {
   const salaire = offre.salaire_libelle
     ? echapperHtml(offre.salaire_libelle)
     : '<span class="badge badge-verifier">salaire à vérifier</span>';
+  // Le statut n'est utilisé que s'il appartient à la liste connue (valeur
+  // injectée dans une classe CSS : jamais de donnée libre ici).
+  const statutConnu = STATUTS_CONnus.includes(offre.statut) ? offre.statut : "";
   const badges = [
     offre.nouvelle ? '<span class="badge badge-nouveau">NOUVEAU</span>' : "",
     offre.categorie === "a_verifier" ? '<span class="badge badge-verifier">À vérifier</span>' : "",
     offre.categorie === "ok" ? '<span class="badge badge-ok">Salaire OK</span>' : "",
     offre.teletravail ? '<span class="badge badge-teletravail">Télétravail</span>' : "",
-    avecStatut && offre.statut ? `<span class="statut statut-${echapperHtml(offre.statut)}">${echapperHtml(offre.statut)}</span>` : "",
+    avecStatut && statutConnu ? `<span class="statut statut-${statutConnu}">${echapperHtml(statutConnu)}</span>` : "",
   ].join(" ");
+
+  // Accessibilité clavier : la carte (div non nativement activable) devient
+  // focusable et s'ouvre avec Entrée / Espace, comme un bouton.
+  carte.tabIndex = 0;
+  carte.setAttribute("role", "button");
+  carte.setAttribute("aria-label", `Ouvrir la fiche : ${offre.titre || "offre"}`);
+  carte.addEventListener("keydown", (evenement) => {
+    if (evenement.key === "Enter" || evenement.key === " ") {
+      evenement.preventDefault();
+      ouvrirPanneau(offre.id);
+    }
+  });
 
   carte.innerHTML = `
     <div>
@@ -234,7 +334,7 @@ function carteOffre(offre, avecStatut) {
       </div>
     </div>
     <div class="carte-colonne-droite">
-      <span style="color:var(--texte-doux)">ID : ${echapperHtml(offre.id)}</span>
+      <span class="texte-doux">ID : ${echapperHtml(offre.id)}</span>
     </div>`;
   carte.addEventListener("click", () => ouvrirPanneau(offre.id));
   return carte;
@@ -256,6 +356,10 @@ async function ouvrirPanneau(id) {
   const panneau = $("#panneau-lateral");
   const contenu = $("#panneau-contenu");
   const statuts = ["Nouvelle", "Sauvegardée", "Postulée", "Entretien", "Refusée"];
+  // Mémorise l'élément focusé pour pouvoir y revenir à la fermeture.
+  if (panneau.classList.contains("cache")) {
+    etatApp.focusAvantPanneau = document.activeElement;
+  }
 
   contenu.innerHTML = `
     <h2>${echapperHtml(offre.titre)}</h2>
@@ -282,7 +386,7 @@ async function ouvrirPanneau(id) {
     <div class="panneau-section">
       <div class="titre-section">Actions</div>
       <div class="actions">
-        <a class="bouton principal" href="${echapperHtml(offre.url)}" target="_blank" rel="noopener">🔗 Ouvrir l'annonce</a>
+        <a class="bouton principal" id="lien-annonce" href="${echapperHtml(urlSur(offre.url) || "#")}" target="_blank" rel="noopener noreferrer">🔗 Ouvrir l'annonce</a>
         <button class="bouton" id="copier-lien">Copier le lien</button>
         <button class="bouton" id="copier-id">Copier l'ID</button>
       </div>
@@ -292,7 +396,7 @@ async function ouvrirPanneau(id) {
       <div class="boutons-statut">
         ${statuts.map((s) => `<button class="bouton-statut ${offre.statut === s ? "choisi" : ""} statut-texte-${echapperHtml(s)}" data-statut="${s}">${s}</button>`).join("")}
       </div>
-      <div class="titre-section" style="margin-top:12px">Notes (contact, relance…)</div>
+      <label class="titre-section titre-section-espace" for="zone-notes">Notes (contact, relance…)</label>
       <textarea class="zone-notes" id="zone-notes" placeholder="Ex. : contact Jean Dupont 06 …, relance prévue le …">${echapperHtml(offre.notes)}</textarea>
       <div class="actions">
         <button class="bouton principal" id="enregistrer-notes">💾 Enregistrer les notes</button>
@@ -300,54 +404,108 @@ async function ouvrirPanneau(id) {
     </div>`;
 
   panneau.classList.remove("cache");
+  // Le lien externe n'est proposé que si l'URL est http(s) valide.
+  const lienAnnonce = contenu.querySelector("a#lien-annonce");
+  if (lienAnnonce && !urlSur(lienAnnonce.href)) lienAnnonce.remove();
+  // Focus dans le panneau (dialogue) + piège de tabulation léger.
+  $("#fermer-panneau").focus();
 
-  // Coloration des boutons de statut.
-  const couleurs = {
-    "Nouvelle": "var(--bleu)", "Sauvegardée": "var(--violet)",
-    "Postulée": "var(--vert-neon)", "Entretien": "#39d0c8", "Refusée": "var(--rouge)",
-  };
-  contenu.querySelectorAll(".bouton-statut").forEach((bouton) => {
-    bouton.style.color = couleurs[bouton.dataset.statut] || "";
+  const boutonsStatut = Array.from(contenu.querySelectorAll(".bouton-statut"));
+  boutonsStatut.forEach((bouton) => {
+    bouton.setAttribute("aria-pressed", bouton.classList.contains("choisi") ? "true" : "false");
     bouton.addEventListener("click", async () => {
-      await api(`/api/offres/${encodeURIComponent(offre.id)}`, {
-        method: "PATCH",
-        body: JSON.stringify({ statut: bouton.dataset.statut }),
-      });
-      afficherToast(`Statut : ${bouton.dataset.statut}`);
-      await rafraichirTout();
-      ouvrirPanneau(offre.id); // réaffiche le panneau à jour
+      // Désactive tous les boutons de statut pendant la requête : pas de
+      // double-clic ni de statut incohérent si la requête est lente.
+      boutonsStatut.forEach((b) => { b.disabled = true; });
+      try {
+        await api(`/api/offres/${encodeURIComponent(offre.id)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ statut: bouton.dataset.statut }),
+        });
+        afficherToast(`Statut : ${bouton.dataset.statut}`);
+        await rafraichirTout();
+        ouvrirPanneau(offre.id); // réaffiche le panneau à jour
+      } catch (erreur) {
+        afficherToast(`Erreur : ${messageErreurLisible(erreur)}`);
+        boutonsStatut.forEach((b) => { b.disabled = false; });
+      }
     });
   });
 
-  $("#copier-lien").addEventListener("click", () => copier(offre.url, "Lien copié !"));
+  $("#copier-lien").addEventListener("click", () => copier(urlSur(offre.url), "Lien copié !"));
   $("#copier-id").addEventListener("click", () => copier(offre.id, "ID copié !"));
-  $("#enregistrer-notes").addEventListener("click", async () => {
-    await api(`/api/offres/${encodeURIComponent(offre.id)}`, {
-      method: "PATCH",
-      body: JSON.stringify({ notes: $("#zone-notes").value }),
-    });
-    afficherToast("Notes enregistrées ✔");
+  const boutonNotes = $("#enregistrer-notes");
+  boutonNotes.addEventListener("click", async () => {
+    // État de chargement visible + anti double-enregistrement.
+    boutonNotes.disabled = true;
+    boutonNotes.setAttribute("aria-busy", "true");
+    const libelleInitial = boutonNotes.textContent;
+    boutonNotes.textContent = "Enregistrement…";
+    try {
+      await api(`/api/offres/${encodeURIComponent(offre.id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ notes: $("#zone-notes").value }),
+      });
+      afficherToast("Notes enregistrées ✔");
+    } catch (erreur) {
+      afficherToast(`Erreur : ${messageErreurLisible(erreur)}`);
+    } finally {
+      boutonNotes.disabled = false;
+      boutonNotes.removeAttribute("aria-busy");
+      boutonNotes.textContent = libelleInitial;
+    }
   });
 }
 
 function fermerPanneau() {
   $("#panneau-lateral").classList.add("cache");
   etatApp.offreOuverte = null;
+  // Rend le focus à l'élément d'origine (carte de liste…) : la navigation
+  // clavier ne « retombe » pas en haut de page après fermeture.
+  const precedent = etatApp.focusAvantPanneau;
+  etatApp.focusAvantPanneau = null;
+  if (precedent && document.contains(precedent)) precedent.focus();
 }
+
+/**
+ * Piege de tabulation dans le panneau ouvert (rôle dialog) : Tab / Maj+Tab
+ * bouclent à l'intérieur plutôt que derrière le panneau.
+ */
+document.addEventListener("keydown", (evenement) => {
+  const panneau = $("#panneau-lateral");
+  if (evenement.key !== "Tab" || panneau.classList.contains("cache")) return;
+  const ciblables = panneau.querySelectorAll(
+    'a[href], button:not(:disabled), textarea, select, input, [tabindex]:not([tabindex="-1"])'
+  );
+  if (!ciblables.length) return;
+  const premier = ciblables[0];
+  const dernier = ciblables[ciblables.length - 1];
+  if (evenement.shiftKey && document.activeElement === premier) {
+    evenement.preventDefault();
+    dernier.focus();
+  } else if (!evenement.shiftKey && document.activeElement === dernier) {
+    evenement.preventDefault();
+    premier.focus();
+  }
+});
 
 /* ------------------------------ chargement des données ------------------------------ */
 async function persisterEtRecharger() {
   // Persiste les critères à chaud dans config.json, puis recharge les listes.
   const mots = Array.from(document.querySelectorAll("#cases-mots-cles input:checked")).map((c) => c.value);
+  const corps = {
+    mots_cles: mots.length ? mots : (etatApp.config.mots_cles || []),
+    teletravail: $("#filtre-teletravail").checked,
+    interface: { notifications: $("#interrupteur-notifications").checked },
+  };
+  // Garde NaN : un rayon illisible ne doit JAMAIS être persisté (null en JSON
+  // corromprait la config ; le backend le rejetterait avec un 400).
+  const brutRayon = parseFloat($("#filtre-rayon").value);
+  if (Number.isFinite(brutRayon)) corps.centre = { rayon_km: brutRayon };
   try {
     await api("/api/config", {
       method: "PUT",
-      body: JSON.stringify({
-        mots_cles: mots.length ? mots : (etatApp.config.mots_cles || []),
-        teletravail: $("#filtre-teletravail").checked,
-        centre: { rayon_km: parseFloat($("#filtre-rayon").value) },
-        interface: { notifications: $("#interrupteur-notifications").checked },
-      }),
+      body: JSON.stringify(corps),
     });
   } catch (erreur) {
     afficherToast("Erreur d'enregistrement des filtres");
@@ -355,10 +513,20 @@ async function persisterEtRecharger() {
   await chargerOffres();
 }
 
-async function chargerEtat() {
+async function chargerEtat(force = false) {
+  // Pauses de sondage : inutile de interroger le serveur quand l'onglet
+  // est en arrière-plan (économie CPU/réseau, batterie sur portable).
+  if (!force && document.hidden) return;
   try {
     etatApp.etat = await api("/api/etat");
-  } catch { return; }
+  } catch {
+    // Serveur injoignable : on prévient visuellement (les sondages reprendront
+    // automatiquement ; la bannière disparaîtra dès que le serveur répond).
+    const b = $("#banniere-erreur");
+    b.textContent = "⚠ Serveur JobHub injoignable — les données affichées peuvent être obsolètes. Nouvelle tentative automatique en cours…";
+    b.classList.remove("cache");
+    return;
+  }
   const etat = etatApp.etat;
 
   // Bannière mode démo + erreur éventuelle.
@@ -378,17 +546,22 @@ async function chargerEtat() {
   rendrePastillesStatuts(etat.compte_par_statut);
 
   // Détection de nouvelles offres après une synchro -> notification.
+  // Basée sur l'indicateur serveur « nouvelle » (premier_vue > dernière
+  // consultation), calculé SANS dépendre des filtres du dashboard : pas de
+  // faux positifs quand on modifie les mots-clés, et `idsNotifies` évite
+  // de re-notifier les mêmes offres à chaque synchro suivante.
   if (etat.derniere_synchro && etat.derniere_synchro !== etatApp.derniereSynchroVue) {
     const premierChargement = etatApp.derniereSynchroVue === "";
     etatApp.derniereSynchroVue = etat.derniere_synchro;
     if (!premierChargement) {
-      const { offres } = await api(`/api/offres?${parametresFiltresOffres()}`);
-      const idsActuels = new Set(offres.map((o) => o.id));
-      const arrivees = etatApp.idsConnus
-        ? offres.filter((o) => !etatApp.idsConnus.has(o.id))
-        : [];
-      etatApp.idsConnus = idsActuels;
-      if (arrivees.length) notifierNouvellesOffres(arrivees);
+      try {
+        const { offres } = await api("/api/offres"); // sans filtre : toutes les offres
+        const arrivees = offres.filter(
+          (offre) => offre.nouvelle && !etatApp.idsNotifies.has(offre.id)
+        );
+        arrivees.forEach((offre) => etatApp.idsNotifies.add(offre.id));
+        if (arrivees.length) notifierNouvellesOffres(arrivees);
+      } catch { /* synchro illisible : le prochain sondage réessaiera */ }
       await chargerOffres();
     }
   }
@@ -404,31 +577,41 @@ async function chargerEtat() {
 }
 
 async function chargerOffres() {
+  const conteneur = $("#liste-offres");
+  conteneur.setAttribute("aria-busy", "true");
   try {
     const { offres } = await api(`/api/offres?${parametresFiltresOffres()}`);
     etatApp.offres = offres;
-    if (etatApp.idsConnus === null) {
-      // Premier chargement de la session : mémorise les ids pour détecter les arrivées.
-      etatApp.idsConnus = new Set(offres.map((o) => o.id));
-    }
     $("#resume-offres").textContent =
       `${offres.length} offre(s) affichée(s) — triées de la plus récente à la plus ancienne.`;
-    rendreListe($("#liste-offres"), offres, false,
+    conteneur.setAttribute("aria-busy", "false");
+    rendreListe(conteneur, offres, false,
       "Aucune offre ne correspond aux critères. Ajustez les filtres ou attendez la prochaine synchronisation.");
   } catch (erreur) {
-    $("#liste-offres").innerHTML = `<div class="vide">Erreur de chargement : ${echapperHtml(erreur.message)}</div>`;
+    afficherErreurListe(conteneur, erreur, chargerOffres);
   }
 }
 
 async function chargerSuivi() {
-  const { offres } = await api(`/api/offres?${parametresFiltresSuivi()}`);
-  etatApp.offresSuivi = offres;
-  rendreListe($("#liste-suivi"), offres, true,
-    "Aucune offre avec ce statut.");
+  const conteneur = $("#liste-suivi");
+  conteneur.setAttribute("aria-busy", "true");
+  try {
+    const { offres } = await api(`/api/offres?${parametresFiltresSuivi()}`);
+    etatApp.offresSuivi = offres;
+    conteneur.setAttribute("aria-busy", "false");
+    rendreListe(conteneur, offres, true,
+      "Aucune offre avec ce statut.");
+  } catch (erreur) {
+    afficherErreurListe(conteneur, erreur, chargerSuivi);
+    throw erreur; // pour que l'appelant (pastille de statut) puisse notifier
+  }
 }
 
 async function rafraichirTout() {
-  await Promise.all([chargerOffres(), chargerSuivi(), chargerEtat()]);
+  // allSettled : chaque chargeur gère déjà ses erreurs visuellement ;
+  // une erreur sur une liste ne doit pas empêcher les autres de se rafraîchir
+  // ni produire une rejeture non gérée (appels par setInterval).
+  await Promise.allSettled([chargerOffres(), chargerSuivi(), chargerEtat()]);
 }
 
 /* ------------------------------ initialisation ------------------------------ */
@@ -437,18 +620,27 @@ async function initialiser() {
 
   // Restaure les filtres à chaud depuis la config.
   rendreCasesMotsCles(etatApp.config);
-  $("#filtre-rayon").value = String(etatApp.config.centre?.rayon_km ?? 20);
+  // Si le rayon enregistré n'existe pas dans la liste des options, on l'ajoute
+  // dynamiquement (sinon le <select> affiche «"" » et un NaN serait persisté).
+  const selectRayon = $("#filtre-rayon");
+  const rayonEnregistre = String(etatApp.config.centre?.rayon_km ?? 20);
+  if (!Array.from(selectRayon.options).some((option) => option.value === rayonEnregistre)) {
+    const option = document.createElement("option");
+    option.value = rayonEnregistre;
+    option.textContent = `${rayonEnregistre} km`;
+    selectRayon.appendChild(option);
+  }
+  selectRayon.value = rayonEnregistre;
   $("#filtre-teletravail").checked = Boolean(etatApp.config.teletravail);
   $("#interrupteur-notifications").checked = Boolean(etatApp.config.interface?.notifications);
-  $("#libelle-notifications").textContent =
-    $("#interrupteur-notifications").checked ? "🔔 Notifications ON" : "🔕 Notifications OFF";
+  majLibelleNotifications($("#interrupteur-notifications").checked);
 
   await demanderPermissionNotification();
   await chargerOffres();
   // Marque la consultation : les offres affichées viennent d'être gardées « NOUVEAU » ;
   // au prochain rechargement de page, seules les offres postérieures seront de nouveau badgeées.
   fetch("/api/consultation", { method: "POST" }).catch(() => {});
-  await chargerSuivi();
+  await chargerSuivi().catch(() => { /* erreur déjà affichée dans la liste */ });
   await chargerEtat();
 
   /* --- Évènements d'interface --- */
@@ -456,21 +648,42 @@ async function initialiser() {
   $("#filtre-teletravail").addEventListener("change", persisterEtRecharger);
   $("#filtre-categorie").addEventListener("change", chargerOffres);
   $("#filtre-recherche").addEventListener("input", debounce(chargerOffres, 350));
-  $("#filtre-masquer-refusees").addEventListener("change", chargerSuivi);
+  // chargerSuivi re-propage l'erreur : sans catch, ce serait une rejeture
+  // de promesse non gérée (l'erreur est déjà affichée dans la liste).
+  $("#filtre-masquer-refusees").addEventListener("change", () => {
+    chargerSuivi().catch(() => { /* erreur déjà affichée dans la liste */ });
+  });
 
   $("#interrupteur-notifications").addEventListener("change", async (evenement) => {
     const actif = evenement.target.checked;
-    $("#libelle-notifications").textContent = actif ? "🔔 Notifications ON" : "🔕 Notifications OFF";
+    majLibelleNotifications(actif);
     if (actif) await demanderPermissionNotification();
-    await api("/api/config", {
-      method: "PUT",
-      body: JSON.stringify({ interface: { notifications: actif } }),
-    });
+    try {
+      await api("/api/config", {
+        method: "PUT",
+        body: JSON.stringify({ interface: { notifications: actif } }),
+      });
+    } catch {
+      afficherToast("Réglage des notifications non enregistré");
+    }
   });
 
   $("#bouton-sync").addEventListener("click", async () => {
-    const { demarree, message } = await api("/api/sync", { method: "POST" });
-    afficherToast(demarree ? "Synchronisation lancée…" : (message || "Synchro déjà en cours"));
+    const bouton = $("#bouton-sync");
+    // Retour immédiat : le bouton se désactive dès le clic (avant même que le
+    // serveur réponde), pour éviter les double-lancements.
+    bouton.disabled = true;
+    bouton.setAttribute("aria-busy", "true");
+    try {
+      const { demarree, message } = await api("/api/sync", { method: "POST" });
+      afficherToast(demarree ? "Synchronisation lancée…" : (message || "Synchro déjà en cours"));
+      chargerEtat(); // resynchronise l'état (compte à rebours, bouton) sans attendre le sondage
+    } catch (erreur) {
+      afficherToast(`Synchronisation impossible : ${messageErreurLisible(erreur)}`);
+      bouton.disabled = false; // échec : on rend la main (le sondage la reprendra sinon)
+    } finally {
+      bouton.removeAttribute("aria-busy");
+    }
   });
 
   $("#bouton-export").addEventListener("click", () => {
@@ -479,24 +692,48 @@ async function initialiser() {
   });
 
   $("#fermer-panneau").addEventListener("click", fermerPanneau);
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") fermerPanneau(); });
+  // Échap ne ferme le panneau que s'il est ouvert (sinon la frappe dans un
+  // champ, par ex. vider la recherche, pourrait voler le focus).
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("#panneau-lateral").classList.contains("cache")) fermerPanneau();
+  });
 
-  // Bascule d'onglets.
-  document.querySelectorAll(".onglet").forEach((onglet) => {
-    onglet.addEventListener("click", () => {
-      document.querySelectorAll(".onglet").forEach((o) => o.classList.remove("actif"));
-      onglet.classList.add("actif");
-      etatApp.vueActive = onglet.dataset.vue;
-      $("#vue-offres").classList.toggle("cache", etatApp.vueActive !== "offres");
-      $("#vue-suivi").classList.toggle("cache", etatApp.vueActive !== "suivi");
-      if (etatApp.vueActive === "suivi") chargerSuivi();
+  // Bascule d'onglets (rôles ARIA tabs + navigation flèches du clavier).
+  const onglets = Array.from(document.querySelectorAll(".onglet"));
+  const activerOnglet = (onglet) => {
+    onglets.forEach((o) => {
+      const actif = o === onglet;
+      o.classList.toggle("actif", actif);
+      o.setAttribute("aria-selected", actif ? "true" : "false");
+      o.tabIndex = actif ? 0 : -1; // tabindex circulaire (motif ARIA « tabs »)
+    });
+    etatApp.vueActive = onglet.dataset.vue;
+    $("#vue-offres").classList.toggle("cache", etatApp.vueActive !== "offres");
+    $("#vue-suivi").classList.toggle("cache", etatApp.vueActive !== "suivi");
+    if (etatApp.vueActive === "suivi") chargerSuivi().catch(() => { /* déjà affiché */ });
+  };
+  onglets.forEach((onglet, index) => {
+    onglet.addEventListener("click", () => activerOnglet(onglet));
+    onglet.addEventListener("keydown", (evenement) => {
+      let cible = null;
+      if (evenement.key === "ArrowRight") cible = onglets[(index + 1) % onglets.length];
+      if (evenement.key === "ArrowLeft") cible = onglets[(index - 1 + onglets.length) % onglets.length];
+      if (cible) {
+        evenement.preventDefault();
+        cible.focus();
+        activerOnglet(cible);
+      }
     });
   });
 
   /* --- Sondage discret : état toutes les 15 s (compte à rebours + synchros) --- */
   etatApp.minuterieSondage = setInterval(chargerEtat, 15000);
   // Rafraîchissement complet automatique toutes les minutes (filet de sécurité).
-  setInterval(rafraichirTout, 60000);
+  setInterval(() => { if (!document.hidden) rafraichirTout(); }, 60000);
+  // Au retour sur l'onglet : rafraîchissement immédiat (les sondages étaient en pause).
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) rafraichirTout();
+  });
 }
 
 function debounce(fonction, attenteMs) {
